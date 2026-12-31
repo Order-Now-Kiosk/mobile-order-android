@@ -22,10 +22,8 @@ import app.ordernow.core.nfc.KioskLink
 import app.ordernow.core.place.Place
 import java.net.URLEncoder
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -67,12 +65,10 @@ class CartCommand(val op: String, val fields: JsonObjectBuilder.() -> Unit = {})
 class Contract(private val client: ApiClient) {
     val loginLost get() = client.tokens.loginLost
 
-    private suspend inline fun <reified T> get(path: String): T = json.decodeFromJsonElement(body(client.send("GET", path)))
+    private suspend inline fun <reified T> get(path: String): T = client.send("GET", path).read()
 
     private suspend inline fun <reified T> post(path: String, key: String = newId("key"), noinline fields: JsonObjectBuilder.() -> Unit): T =
-        json.decodeFromJsonElement(body(client.send("POST", path, buildJsonObject(fields), key)))
-
-    private fun body(e: JsonElement?) = e ?: throw ApiException("INTERNAL")
+        client.send("POST", path, buildJsonObject(fields), key).read()
 
     @Serializable
     private data class Stores(val stores: List<StoreSummary>)
@@ -103,22 +99,13 @@ class Contract(private val client: ApiClient) {
 
     suspend fun getCart(cartId: String): Cart = get("/v1/carts/$cartId")
 
-    suspend fun changeCart(cart: Cart, command: CartCommand): Cart = json.decodeFromJsonElement(
-        body(
-            client.send(
-                "POST",
-                "/v1/carts/${cart.cartId}/commands",
-                buildJsonObject {
-                    put("op", command.op)
-                    put("actionId", command.actionId)
-                    put("expectedRevision", cart.revision)
-                    put("source", "APP")
-                    command.fields(this)
-                },
-                key = command.actionId,
-            ),
-        ),
-    )
+    suspend fun changeCart(cart: Cart, command: CartCommand): Cart = post("/v1/carts/${cart.cartId}/commands", key = command.actionId) {
+        put("op", command.op)
+        put("actionId", command.actionId)
+        put("expectedRevision", cart.revision)
+        put("source", "APP")
+        command.fields(this)
+    }
 
     suspend fun createHandoffCode(cart: Cart, textLevel: Int?): HandoffCode = post("/v1/handoff-codes") {
         put("cartId", cart.cartId)

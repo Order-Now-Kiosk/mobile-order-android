@@ -337,7 +337,7 @@ fun ItemScreen(m: AppModel) {
         if (!item.hideQuantity) {
             Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(12.dp)) {
                 Words("수량", Name)
-                Stepper("draft", draft.quantity, item.maxQuantity, m::changeQuantity)
+                Stepper("draft", draft.quantity, item.maxQuantity) { m.changeQuantity(it) }
             }
         }
         Big("이전", Look.PLAIN, onClick = m::leaveItem)

@@ -27,6 +27,14 @@ class StoreChoiceTest {
     }
 
     @Test
+    fun `지난번 매장을 앞에 두되 여는지는 새로 물은 답대로 적는다`() {
+        val (burger, coffee) = store("burger") to store("coffee").copy(open = false, nextOpenAt = "2027-01-02T08:00:00+09:00")
+        assertEquals(listOf(coffee, burger), lastFirst(store("coffee"), listOf(burger, coffee)))
+        assertEquals(listOf(burger), lastFirst(store("coffee"), listOf(burger)))
+        assertEquals(listOf(burger), lastFirst(null, listOf(burger)))
+    }
+
+    @Test
     fun `매장 안인지`() {
         assertTrue(store(distanceM = 150).atStore)
         assertFalse(store(distanceM = 151).atStore)

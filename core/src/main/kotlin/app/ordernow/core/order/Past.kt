@@ -20,11 +20,14 @@ fun pastPicks(usuals: List<Usual>, lastOrder: Order?, catalog: Catalog, soldOut:
         return Pick(lines, now, beforeWon.takeIf { it != now })
     }
     val often = usuals.filter { it.count >= 2 }.take(3)
-    if (often.isNotEmpty()) return often.mapNotNull { pick(listOf(it.selection), it.lastPriceWon) }
+    if (often.isNotEmpty()) return often.mapNotNull { pick(listOf(it.selection), it.lastWon) }
     val last = lastOrder?.let { o -> pick(o.lines.map { Selection(it.itemId, it.options, it.quantity) }, o.totalWon) }
-        ?: usuals.firstOrNull()?.takeIf { lastOrder == null }?.let { pick(listOf(it.selection), it.lastPriceWon) }
+        ?: usuals.firstOrNull()?.takeIf { lastOrder == null }?.let { pick(listOf(it.selection), it.lastWon) }
     return listOfNotNull(last)
 }
+
+/** 서버의 lastPriceWon 은 한 개 값이다 */
+private val Usual.lastWon get() = lastPriceWon * selection.quantity
 
 /** 다른 종류에 있는 메뉴를 모아 둔 첫 묶음(추천) */
 private fun Catalog.collection() = categories.firstOrNull()?.takeIf { first ->

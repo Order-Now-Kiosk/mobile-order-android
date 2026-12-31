@@ -1,6 +1,12 @@
 package app.ordernow.core.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonTransformingSerializer
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 
 enum class Fulfillment { DINE_IN, TAKEOUT }
 
@@ -12,6 +18,7 @@ enum class RefundStatus { PENDING, SUCCEEDED, FAILED }
 
 enum class HandoffStatus { PENDING, CLAIMED, COMPLETED, RELEASED, DECLINED, EXPIRED, CANCELLED }
 
+@Serializable
 enum class HandoffWay { NFC, QR }
 
 @Serializable
@@ -26,9 +33,15 @@ data class StoreSummary(
     val label get() = "$name $branch"
 }
 
+/** 이 앱이 모르는 방법은 없는 것으로 읽는다 */
+internal object KnownWays : JsonTransformingSerializer<List<HandoffWay>>(ListSerializer(HandoffWay.serializer())) {
+    override fun transformDeserialize(element: JsonElement) =
+        JsonArray(element.jsonArray.filter { way -> HandoffWay.entries.any { it.name == way.jsonPrimitive.content } })
+}
+
 @Serializable
 data class Capabilities(
-    val handoffWays: List<HandoffWay> = emptyList(),
+    @Serializable(KnownWays::class) val handoffWays: List<HandoffWay> = emptyList(),
     val appPayment: Boolean = false,
     val preorder: Boolean = false,
 )
@@ -92,12 +105,13 @@ data class Payment(
     val attemptId: String,
     val orderId: String,
     val method: String,
-    val status: PaymentStatus,
+    /** 모르는 상태도 결과를 모르는 것이다 */
+    val status: PaymentStatus = PaymentStatus.UNKNOWN,
     val finishedAt: String? = null,
 )
 
 @Serializable
-data class Refund(val refundId: String, val amountWon: Int, val status: RefundStatus)
+data class Refund(val refundId: String, val amountWon: Int, val status: RefundStatus = RefundStatus.PENDING)
 
 @Serializable
 data class Ticket(val number: Int, val counter: String? = null)

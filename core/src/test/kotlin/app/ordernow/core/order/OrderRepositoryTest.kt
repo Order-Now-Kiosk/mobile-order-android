@@ -256,6 +256,20 @@ class OrderRepositoryTest {
     }
 
     @Test
+    fun `처음 보는 결제 상태면 결과를 모르는 것으로 두고 다시 내게 하지 않는다`() = runTest {
+        answers[ORDER] = { ok(fresh) }
+        answers[PAYMENT] = { ok(json.encodeToString(attempt("att_1", PaymentStatus.PROCESSING)).replace("PROCESSING", "REVIEWING")) }
+        val reviewing = json.encodeToString(fresh.copy(payment = attempt("att_1", PaymentStatus.PROCESSING))).replace("PROCESSING", "REVIEWING")
+        answers["GET /v1/orders/ord_1"] = { if (currentTime < 10_000) ok(reviewing) else ok(order(revision = 2)) }
+        val paying = async { orders.pay("coffee", "card", now.cart) }
+        advanceTimeBy(9_000)
+        assertTrue(now.paying)
+        assertEquals(PaymentStatus.UNKNOWN, now.unpaid?.payment?.status)
+        assertEquals(128, paying.await().ticket?.number)
+        assertEquals(1, asked(PAYMENT))
+    }
+
+    @Test
     fun `결제를 보내다 앱이 꺼졌으면 다시 켜서 같은 키와 카드로 확인한다`() = runTest {
         answers[ORDER] = { ok(fresh) }
         answers[PAYMENT] = { throw IOException() }

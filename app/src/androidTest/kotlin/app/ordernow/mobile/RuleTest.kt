@@ -49,6 +49,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+private const val AME = "아메리카노, 차갑게, 큰 컵"
+
 /** 매장이 정한 것이 바뀌었을 때 손님이 보는 화면. 더미 서버를 고쳐 가며 보고, 끝나면 되돌린다 */
 @RunWith(AndroidJUnit4::class)
 class RuleTest {
@@ -99,14 +101,15 @@ class RuleTest {
         rule.runOnUiThread { m.changeQuantity(+1) }
         assertEquals(1, m.draft!!.quantity)
         go(Screen.CART) { m.put(ame) }
-        rule.onNodeWithContentDescription("하나 더").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithContentDescription("$AME 하나 더").performScrollTo().assertIsNotEnabled()
         assertEquals(1, cart.itemCount)
     }
 
     @Test
     fun AC_12b_담은_뒤에_다_팔리면_그_줄에_적고_주문하기를_막는다() {
         go(Screen.CART) { m.put(ame) }
-        rule.onNodeWithContentDescription("하나 더").performScrollTo().assertIsEnabled()
+        for (what in listOf("하나 더", "하나 빼기", "바꾸기", "빼기")) rule.onNodeWithContentDescription("$AME $what").assertExists()
+        rule.onNodeWithContentDescription("$AME 하나 더").performScrollTo().assertIsEnabled()
         soldOut(true)
         openStore()
         go(Screen.CART) { m.go(Screen.CART) }

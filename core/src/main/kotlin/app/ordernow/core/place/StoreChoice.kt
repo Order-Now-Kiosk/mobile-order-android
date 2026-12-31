@@ -20,6 +20,9 @@ fun nearestStore(stores: List<StoreSummary>, accuracyM: Float): StoreSummary? {
     return near.firstOrNull()?.takeIf { near.count { s -> s.distanceM!! <= TOO_CLOSE_M } < 2 }
 }
 
+/** 위치를 모를 때 고를 매장. 지난번 매장 [last] 를 맨 앞에 두고, 여는지는 새로 물은 답을 쓴다 */
+fun lastFirst(last: StoreSummary?, found: List<StoreSummary>) = found.distinctBy { it.storeId }.sortedByDescending { it.storeId == last?.storeId }
+
 /** 매장 안에 있다고 볼지. 위치를 모르면 ‘네, 여기서 할게요’라고 한 말을 믿는다 */
 val StoreSummary.atStore get() = distanceM == null || distanceM <= AT_STORE_M
 

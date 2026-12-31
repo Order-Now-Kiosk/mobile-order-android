@@ -193,8 +193,8 @@ fun Back(onClick: () -> Unit) = Box(
 
 /** 회색 작은 단추 */
 @Composable
-fun Mini(text: String, modifier: Modifier = Modifier, strong: Boolean = false, key: Any = text, onClick: () -> Unit) = Box(
-    modifier.clip(RoundedCornerShape(14.dp)).background(if (strong) Act else Card).press(key, onClick = onClick).heightIn(min = 52.dp).padding(8.dp),
+fun Mini(text: String, of: String, modifier: Modifier = Modifier, strong: Boolean = false, key: Any = text, onClick: () -> Unit) = Box(
+    modifier.clip(RoundedCornerShape(14.dp)).background(if (strong) Act else Card).press(key, onClick = onClick).heightIn(min = 52.dp).padding(8.dp).says("$of $text"),
     Alignment.Center,
 ) { Words(text, Type(17f, 700, 1.2f), color = if (strong) Color.White else Ink, align = TextAlign.Center) }
 
@@ -221,14 +221,14 @@ fun Arrow(color: Color = Act) = Words("›", Type(30f, 700, 1f), Modifier.clearA
 @Composable
 fun fixed() = 1f / LocalDensity.current.fontScale
 
-/** 하나 빼기, 개수, 하나 더 */
+/** 하나 빼기, 개수, 하나 더. 여러 메뉴가 함께 있으면 어느 메뉴인지([of]) 붙여 읽는다 */
 @Composable
-fun Stepper(key: Any, quantity: Int, max: Int, onChange: (Int) -> Unit) {
+fun Stepper(key: Any, quantity: Int, max: Int, of: String = "", onChange: (Int) -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Row(Modifier.fillMaxWidth().border(2.dp, Edge, shape).clip(shape).padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        StepButton("−", "하나 빼기", "$key-", quantity > 1) { onChange(-1) }
+        StepButton("−", "$of 하나 빼기".trim(), "$key-", quantity > 1) { onChange(-1) }
         Words("$quantity", Type(21f, 700, 1f), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, align = TextAlign.Center)
-        StepButton("+", "하나 더", "$key+", quantity < max) { onChange(1) }
+        StepButton("+", "$of 하나 더".trim(), "$key+", quantity < max) { onChange(1) }
     }
 }
 

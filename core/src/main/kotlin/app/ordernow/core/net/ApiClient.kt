@@ -61,19 +61,16 @@ class ApiClient(
         }
     }
 
-    private suspend fun startGuest(): Tokens = json.decodeFromJsonElement(
-        checkNotNull(attempt("POST", "/v1/auth/guest", buildJsonObject {
-            put("installationId", installationId)
-            put("platform", "ANDROID")
-        }, newId("key"), null)),
-    )
+    private suspend fun startGuest(): Tokens = attempt("POST", "/v1/auth/guest", buildJsonObject {
+        put("installationId", installationId)
+        put("platform", "ANDROID")
+    }, newId("key"), null).read()
 
-    private suspend fun refresh(refreshToken: String): Tokens = json.decodeFromJsonElement(
-        checkNotNull(attempt("POST", "/v1/auth/refresh", buildJsonObject { put("refreshToken", refreshToken) }, newId("key"), null)),
-    )
+    private suspend fun refresh(refreshToken: String): Tokens =
+        attempt("POST", "/v1/auth/refresh", buildJsonObject { put("refreshToken", refreshToken) }, newId("key"), null).read()
 }
 
-/** 모르는 code 는 4xx 면 INVALID_REQUEST, 5xx 면 INTERNAL 처럼 다룬다 */
+/** 모르는 code 는 4xx 면 INVALID_REQUEST, 5xx 면 INTERNAL 처럼 다룬다. 서버가 준 말은 그대로 보인다 */
 internal fun errorOf(response: Response): ApiException {
     val error = try {
         response.body?.let { json.decodeFromJsonElement<ApiError>(it) }
@@ -82,5 +79,11 @@ internal fun errorOf(response: Response): ApiException {
     } catch (e: IllegalArgumentException) {
         null
     }
-    return ApiException(error ?: ApiError(if (response.status >= 500) "INTERNAL" else "INVALID_REQUEST"))
+    return ApiException(
+        when {
+            error == null -> ApiError(if (response.status >= 500) "INTERNAL" else "INVALID_REQUEST")
+            response.status >= 500 && error.code != "PROVIDER_ERROR" -> error.copy(code = "INTERNAL")
+            else -> error
+        },
+    )
 }

@@ -85,8 +85,9 @@ private fun Line(m: AppModel, menu: Catalog, visit: Visit, line: CartLine, sold:
     val gone = item == null || "item:${line.itemId}" in sold
     // 고른 것 가운데 다 팔린 묶음
     val again = if (gone) null else menu.left(item, line.options, sold).firstOrNull()
+    val (name, detail) = menu.words(line.itemId, line.options, line.easyName, line.easyOptionLabels, serving = true)
+    val what = (listOf(name) + line.easyOptionLabels).joinToString(", ")
     PhotoAndWords(item?.let { menu.photoLayers(it, line.options) }.orEmpty(), DpSize(84.dp, 84.dp), gone) {
-        val (name, detail) = menu.words(line.itemId, line.options, line.easyName, line.easyOptionLabels, serving = true)
         Words(name, Name)
         if (item != null && item.oldName.isNotEmpty()) Words(item.oldName, Type(16f, 600, 1.4f), Modifier.padding(top = 2.dp), SubInk)
         if (detail.isNotEmpty()) Words(detail, Body, Modifier.padding(top = 4.dp), SubInk)
@@ -105,12 +106,12 @@ private fun Line(m: AppModel, menu: Catalog, visit: Visit, line: CartLine, sold:
             if (before != null) Words("값이 ${won(before)}에서 ${won(line.lineAmountWon)}으로 바뀌었어요", Body, Modifier.padding(top = 4.dp), SubInk)
         } else Words(problem, Type(18f, 800, 1.35f), Modifier.padding(top = 6.dp), SoldRed)
     }
-    if (item?.hideQuantity != true && line !in visit.lost) Stepper(line.lineId, line.quantity, item?.maxQuantity ?: line.quantity) { m.changeQuantity(line, it) }
+    if (item?.hideQuantity != true && line !in visit.lost) Stepper(line.lineId, line.quantity, item?.maxQuantity ?: line.quantity, what) { m.changeQuantity(line, it) }
     Halves {
         if (item != null && !gone && item.groupIds.isNotEmpty()) {
-            Mini(if (again == null) "바꾸기" else "${again.easyName} 다시 고르기", strong = again != null, key = "edit${line.lineId}") { m.edit(line) }
+            Mini(if (again == null) "바꾸기" else "${again.easyName} 다시 고르기", what, strong = again != null, key = "edit${line.lineId}") { m.edit(line) }
         }
-        Mini("빼기", key = "remove${line.lineId}") { m.remove(line) }
+        Mini("빼기", what, key = "remove${line.lineId}") { m.remove(line) }
     }
 }
 

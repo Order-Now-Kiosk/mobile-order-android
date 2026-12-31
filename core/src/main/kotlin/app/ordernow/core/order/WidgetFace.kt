@@ -17,8 +17,8 @@ sealed interface WidgetFace {
 fun widgetFace(saved: Saved, locationAllowed: Boolean): WidgetFace {
     val orders = saved.making
     val ready = orders.filter { it.status == OrderStatus.READY }.sortedBy { it.readyAt }
-    // 받으러 갈 곳이 한 군데로 적히므로 같은 매장의 번호만 함께 보인다
-    val together = ready.filter { it.storeId == ready.first().storeId }.take(2)
+    // 받으러 갈 곳이 한 군데로 적히므로 같은 매장의 같은 곳에서 받을 번호만 함께 보인다
+    val together = ready.filter { it.storeId == ready.first().storeId && it.counter == ready.first().counter }.take(2)
     val handoff = saved.liveHandoff
     val late = orders.find { it.status == OrderStatus.ACCEPTANCE_PENDING }
     val making = orders.find { it.status == OrderStatus.ACCEPTED }

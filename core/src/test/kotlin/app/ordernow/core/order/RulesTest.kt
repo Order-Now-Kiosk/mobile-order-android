@@ -9,6 +9,7 @@ import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
 import app.ordernow.core.model.Refund
 import app.ordernow.core.model.RefundStatus
+import app.ordernow.core.model.Ticket
 import app.ordernow.core.model.Selection
 import app.ordernow.core.model.Session
 import app.ordernow.core.model.Usual
@@ -53,6 +54,15 @@ class PastTest {
         val pick = pastPicks(listOf(usual(3, wonThen = 3800)), null, coffee, emptySet()).single()
         assertEquals(4000, pick.totalWon)
         assertEquals(3800, pick.beforeWon)
+    }
+
+    @Test
+    fun `여러 개를 시켰어도 값이 그대로면 지난번 값을 적지 않는다`() {
+        val two = usual(2).copy(selection = Selection("ame", AME, 2))
+        for (picks in listOf(pastPicks(listOf(two), null, coffee, emptySet()), pastPicks(listOf(two.copy(count = 1)), null, coffee, emptySet()))) {
+            assertEquals(8000, picks.single().totalWon)
+            assertNull(picks.single().beforeWon)
+        }
     }
 
     @Test
@@ -255,6 +265,15 @@ class WidgetFaceTest {
         val face = widgetFace(saved, true) as WidgetFace.Numbers
         assertEquals("모은밥상 종로점", face.place)
         assertEquals(listOf(609), face.numbers)
+        assertEquals(1, face.more)
+    }
+
+    @Test
+    fun `받는 곳이 다르면 함께 적지 않는다`() {
+        val saved = Saved(orders = listOf(ready("a", 127, 1).copy(ticket = Ticket(127, "1번 창구")), ready("b", 128, 2).copy(ticket = Ticket(128, "2번 창구"))))
+        val face = widgetFace(saved, true) as WidgetFace.Numbers
+        assertEquals(listOf(127), face.numbers)
+        assertEquals("나왔어요. 1번 창구로 오세요", face.note)
         assertEquals(1, face.more)
     }
 

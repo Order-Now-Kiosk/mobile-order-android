@@ -37,6 +37,7 @@ import app.ordernow.core.order.CODE_RENEW_MS
 import app.ordernow.core.order.Pick
 import app.ordernow.core.order.Visit
 import app.ordernow.core.order.freshCodes
+import app.ordernow.core.place.lastFirst
 import app.ordernow.core.place.nearestStore
 import app.ordernow.mobile.BuildConfig
 import app.ordernow.mobile.Graph
@@ -305,13 +306,19 @@ class AppModel(val graph: Graph) : ViewModel() {
                 shops = when {
                     nearest != null -> Shops(nearest = nearest, others = found - nearest)
                     here != null && found.isNotEmpty() -> Shops(others = found)
-                    else -> Shops(others = (listOfNotNull(saved.store) + found).distinctBy { it.storeId }, byName = true)
+                    else -> Shops(others = lastFirst(saved.store, found + lastStore(found)), byName = true)
                 }
             } catch (e: ApiException) {
                 shops = Shops(others = listOfNotNull(saved.store), byName = true)
                 throw e
             }
         }
+    }
+
+    /** 지난번 매장이 목록에 없으면 이름으로 찾는다 */
+    private suspend fun lastStore(found: List<StoreSummary>): List<StoreSummary> {
+        val last = saved.store?.takeIf { s -> found.none { it.storeId == s.storeId } } ?: return emptyList()
+        return graph.api.findStores(null, last.name).filter { it.storeId == last.storeId }
     }
 
     /** 매장 목록의 사진. 없어도 고를 수 있으므로 못 받으면 그냥 둔다 */

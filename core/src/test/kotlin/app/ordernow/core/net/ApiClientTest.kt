@@ -3,6 +3,8 @@ package app.ordernow.core.net
 import app.ordernow.core.FakeTransport
 import app.ordernow.core.MemoryVault
 import app.ordernow.core.error
+import app.ordernow.core.model.Capabilities
+import app.ordernow.core.model.HandoffWay
 import app.ordernow.core.model.Tokens
 import app.ordernow.core.ok
 import java.io.IOException
@@ -90,6 +92,27 @@ class ApiClientTest {
         assertEquals("INTERNAL", failure { client(FakeTransport { Response(502, null) }, vaultWith("a")).send("GET", "/x") }.code)
         assertEquals("다시 한 번 눌러 주세요.", failure { client(FakeTransport { Response(418, null) }, vaultWith("a")).send("GET", "/x") }.message)
         assertEquals("메뉴가 바뀌었어요. 다시 한 번 봐 주세요.", ApiException(ApiError("CART_CHANGED", "")).message)
+    }
+
+    @Test
+    fun `처음 보는 5xx 코드는 서버 잘못으로 보고 다시 보낸다`() = runTest {
+        val t = FakeTransport { error(503, "NEW_TROUBLE") }
+        assertEquals("INTERNAL", failure { client(t, vaultWith("a")).send("GET", "/x") }.code)
+        assertEquals(3, t.requests.size)
+        val refused = FakeTransport { error(409, "NEW_RULE") }
+        assertEquals("NEW_RULE 문구", failure { client(refused, vaultWith("a")).send("GET", "/x") }.message)
+        assertEquals(1, refused.requests.size)
+    }
+
+    @Test
+    fun `모양을 모르는 답도 서버 잘못으로 본다`() = runTest {
+        val api = Contract(client(FakeTransport { ok("""{"orderId":"ord_1","status":"NEW_STATE"}""") }, vaultWith("a")))
+        assertEquals("INTERNAL", failure { api.getOrder("ord_1") }.code)
+    }
+
+    @Test
+    fun `모르는 넘기기 방법은 빼고 읽는다`() {
+        assertEquals(listOf(HandoffWay.QR), json.decodeFromString<Capabilities>("""{"handoffWays":["UWB","QR"],"appPayment":true}""").handoffWays)
     }
 
     @Test
