@@ -160,7 +160,7 @@ class AppModel(val graph: Graph) : ViewModel() {
                 val fresh = now.filter { it.status == OrderStatus.READY }.map { it.orderId }.toSet()
                 if (screen == Screen.TICKET) {
                     // 보고 있던 주문을 받아 갔거나, 다른 주문이 먼저 나왔다
-                    if (now.none { it.orderId == ticketId }) leaveTicket() else (fresh - ready).firstOrNull()?.let(::openTicket)
+                    if (now.none { it.orderId == ticketId }) leaveTicket() else (fresh - ready).firstOrNull { it != ticketId }?.let(::openTicket)
                 }
                 ready = fresh
             }

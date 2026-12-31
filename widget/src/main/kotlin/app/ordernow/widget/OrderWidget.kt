@@ -3,6 +3,8 @@ package app.ordernow.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.TypedValue
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -151,9 +153,15 @@ private fun Lines(lines: List<Line>, big: Color, note: Color, small: Color) {
 private fun Words(text: String, size: Float, weight: FontWeight, color: Color) =
     Text(text, maxLines = 1, style = TextStyle(ColorProvider(color), size.sp, weight, textAlign = TextAlign.Center))
 
+/**
+ * 위젯 칸은 글자가 커져도 늘어나지 않는다. 휴대폰에서 키운 글자를 따라가되 칸을 넘기지 않는 크기(sp)를 줄마다 돌려준다.
+ * 안드로이드 14부터는 큰 글자를 덜 키우므로 sp 와 dp 를 나눗셈으로 바꾸지 않는다
+ */
 @Composable
 private fun sizes(lines: List<Line>, heightShare: Float = 1f): List<Float> {
     val size = LocalSize.current
-    val fontScale = LocalContext.current.resources.configuration.fontScale
-    return fit(lines, (size.width - PADDING * 2).value, (size.height - PADDING * 2).value * heightShare, fontScale)
+    val metrics = LocalContext.current.resources.displayMetrics
+    fun dp(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics) / metrics.density
+    fun sp(dp: Float) = if (Build.VERSION.SDK_INT >= 34) TypedValue.deriveDimension(TypedValue.COMPLEX_UNIT_SP, dp * metrics.density, metrics) else dp / dp(1f)
+    return fit(lines.map { it.copy(size = dp(it.size)) }, (size.width - PADDING * 2).value, (size.height - PADDING * 2).value * heightShare).map(::sp)
 }
