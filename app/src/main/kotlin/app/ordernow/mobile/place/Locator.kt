@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
@@ -27,19 +28,22 @@ class Locator(private val context: Context) {
     suspend fun here(): Place? {
         val manager = context.getSystemService(LocationManager::class.java)
         if (!allowed || !LocationManagerCompat.isLocationEnabled(manager)) return null
-        val provider = listOfNotNull(
-            LocationManager.FUSED_PROVIDER.takeIf { Build.VERSION.SDK_INT >= 31 },
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.GPS_PROVIDER,
-        ).firstOrNull(manager::isProviderEnabled) ?: return null
-        val now = withTimeoutOrNull(WAIT_MS) { manager.current(provider) } ?: return null
+        val now = withTimeoutOrNull(WAIT_MS) { manager.current() } ?: return null
         return Place(now.latitude, now.longitude, now.accuracy)
     }
 
+    /** 매장을 가리려면 100 m 보다 정확해야 한다. 보통 요청은 위성을 켜지 않아 모자랄 수 있다 */
     @SuppressLint("MissingPermission")
-    private suspend fun LocationManager.current(provider: String): Location? = suspendCancellableCoroutine { cont ->
+    private suspend fun LocationManager.current(): Location? = suspendCancellableCoroutine { cont ->
         val cancel = CancellationSignal()
+        val executor = ContextCompat.getMainExecutor(context)
         cont.invokeOnCancellation { cancel.cancel() }
-        LocationManagerCompat.getCurrentLocation(this, provider, cancel, ContextCompat.getMainExecutor(context)) { cont.resume(it) }
+        if (Build.VERSION.SDK_INT >= 31) {
+            val exact = LocationRequest.Builder(0).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(WAIT_MS).build()
+            getCurrentLocation(LocationManager.FUSED_PROVIDER, exact, cancel, executor) { cont.resume(it) }
+        } else {
+            val provider = if (isProviderEnabled(LocationManager.NETWORK_PROVIDER)) LocationManager.NETWORK_PROVIDER else LocationManager.GPS_PROVIDER
+            LocationManagerCompat.getCurrentLocation(this, provider, cancel, executor) { cont.resume(it) }
+        }
     }
 }

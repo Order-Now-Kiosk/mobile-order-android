@@ -160,6 +160,7 @@ data class Receipt(
     val cardName: String? = null,
     val maskedPan: String? = null,
     val approvalNo: String? = null,
+    /** 매장 시간대로 적은 글. 2026-12-31 23:10 */
     val approvedAt: String? = null,
 )
 

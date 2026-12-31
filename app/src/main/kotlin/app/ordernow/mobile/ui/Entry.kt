@@ -19,9 +19,13 @@ import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.input.then
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
@@ -31,7 +35,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
-/** 글을 넣는 칸. 이름은 칸 위에 늘 보인다 */
+/** 글을 넣는 칸. 이름은 칸 위에 늘 보인다. [focus] 면 화면이 열리자마자 자판을 띄운다 */
 @Composable
 fun Entry(
     state: TextFieldState,
@@ -40,12 +44,15 @@ fun Entry(
     fill: ContentType? = null,
     input: InputTransformation? = null,
     output: OutputTransformation? = null,
+    focus: Boolean = false,
     onDone: () -> Unit,
 ) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (focus) requester.requestFocus() }
     Words(label, Name)
     BasicTextField(
         state,
-        Modifier.fillMaxWidth().semantics {
+        Modifier.fillMaxWidth().focusRequester(requester).semantics {
             contentDescription = label
             fill?.let { contentType = it }
         },

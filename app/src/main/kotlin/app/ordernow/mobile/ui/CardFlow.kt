@@ -10,6 +10,8 @@ import app.ordernow.mobile.Graph
 import kotlinx.coroutines.delay
 
 private const val ASK_MS = 2_000L
+const val PHONE_LENGTH = 11
+const val CODE_LENGTH = 6
 
 /** 휴대폰으로 낼 카드를 고르거나 등록한다. 카드는 회원만 둘 수 있어서 처음에는 휴대폰 번호부터 확인한다 */
 class CardFlow(
@@ -42,11 +44,13 @@ class CardFlow(
     fun pick(card: PaymentMethod) = done(card.paymentMethodId)
 
     fun sendCode(phone: String) = act {
+        if (phone.length < PHONE_LENGTH) return@act failed("휴대폰 번호를 끝까지 넣어 주세요.")
         challengeId = graph.api.startPhoneLogin(phone)
         step = Step.CODE
     }
 
     fun checkCode(code: String) = act {
+        if (code.length < CODE_LENGTH) return@act failed("숫자 여섯 자리를 모두 넣어 주세요.")
         graph.api.finishPhoneLogin(challengeId, code)
         load()
     }

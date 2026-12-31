@@ -237,12 +237,13 @@ class AppModel(val graph: Graph) : ViewModel() {
         work {
             val here = graph.locator.here()
             try {
-                val found = if (here == null) emptyList() else graph.api.findStores(here, null)
+                // 위치를 안 주면 서버가 지난 매장으로 찾는다
+                val found = graph.api.findStores(here, null)
                 val nearest = here?.let { nearestStore(found, it.accuracyM) }
                 shops = when {
                     nearest != null -> Shops(nearest = nearest, others = found - nearest)
-                    found.isNotEmpty() -> Shops(others = found)
-                    else -> Shops(others = listOfNotNull(saved.store), byName = true)
+                    here != null && found.isNotEmpty() -> Shops(others = found)
+                    else -> Shops(others = (listOfNotNull(saved.store) + found).distinctBy { it.storeId }, byName = true)
                 }
             } catch (e: ApiException) {
                 shops = Shops(others = listOfNotNull(saved.store), byName = true)

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.clearText
@@ -76,7 +75,7 @@ fun CartScreen(m: AppModel, saved: Saved) {
             Heading("담은 메뉴", above = menu.label, below = "주문하기를 눌러도 아직 돈이 나가지 않아요.")
         }
         Tell(m)
-        Column { cart.newestFirst.forEach { Line(m, menu, it, soldOut[menu.storeId].orEmpty()) } }
+        Column(Modifier.pull(8.dp)) { cart.newestFirst.forEach { Line(m, menu, it, soldOut[menu.storeId].orEmpty()) } }
     }
 }
 
@@ -220,7 +219,7 @@ fun CardScreen(m: AppModel) {
             Step.PICK -> {
                 Heading("어느 카드로\n낼까요?")
                 Tell(m)
-                Column(Modifier.offset(y = (-8).dp)) {
+                Column(Modifier.pull(8.dp)) {
                     flow.cards.forEachIndexed { i, card ->
                         ListRow(card.paymentMethodId, emptyList(), card.cardName, notes = listOf("끝 번호 ${card.last4}"), last = i == flow.cards.lastIndex) { flow.pick(card) }
                     }
@@ -231,7 +230,7 @@ fun CardScreen(m: AppModel) {
                 Heading("휴대폰 번호를\n알려 주세요", below = "카드를 등록하려면 한 번만 확인해요.")
                 Tell(m)
                 val phone = rememberTextFieldState()
-                Entry(phone, "휴대폰 번호", KeyboardType.Phone, ContentType.PhoneNumberDevice, digits(11), PhoneDashes) { flow.sendCode(phone.text.toString()) }
+                Entry(phone, "휴대폰 번호", KeyboardType.Phone, ContentType.PhoneNumberDevice, digits(PHONE_LENGTH), PhoneDashes, focus = true) { flow.sendCode(phone.text.toString()) }
                 Big("문자 받기") { flow.sendCode(phone.text.toString()) }
             }
             Step.CODE -> {
@@ -239,7 +238,7 @@ fun CardScreen(m: AppModel) {
                 Tell(m)
                 flow.practiceCode?.let { Say("더미 서버는 문자를 보내지 않아요. ${it}을 넣어 주세요.") }
                 val code = rememberTextFieldState()
-                Entry(code, "숫자 여섯 자리", KeyboardType.Number, ContentType.SmsOtpCode, digits(6)) { flow.checkCode(code.text.toString()) }
+                Entry(code, "숫자 여섯 자리", KeyboardType.Number, ContentType.SmsOtpCode, digits(CODE_LENGTH), focus = true) { flow.checkCode(code.text.toString()) }
                 Big("확인") {
                     flow.checkCode(code.text.toString())
                     code.clearText()

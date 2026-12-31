@@ -56,9 +56,6 @@ import app.ordernow.core.text.toward
 import app.ordernow.core.text.won
 import app.ordernow.mobile.dummy.ClaimedButton
 import app.ordernow.mobile.nfc.KioskReader
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
 /* ── 휴대폰 대기 ── */
@@ -303,7 +300,7 @@ private fun ReceiptPart(m: AppModel) {
 @Composable
 private fun ReceiptCard(receipt: Receipt) = Panel(padding = PaddingValues(horizontal = 22.dp, vertical = 20.dp), gap = 12.dp) {
     Words(receipt.storeName, Name, Modifier.fillMaxWidth())
-    receipt.approvedAt?.let { ReceiptRow("결제한 때", OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy. M. d. HH:mm"))) }
+    receipt.approvedAt?.let { ReceiptRow("결제한 때", it) }
     receipt.lines.forEach { ReceiptRow("${it.label} ${it.quantity}개", won(it.amountWon)) }
     ReceiptRow("부가세", won(receipt.vatWon))
     ReceiptRow("합계", won(receipt.totalWon), strong = true)

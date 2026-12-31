@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -154,10 +155,16 @@ fun Big(text: String, look: Look = Look.MAIN, end: String? = null, height: Int =
     }
 }
 
+/** 시안에서 위아래 간격을 조금 당긴 곳 */
+fun Modifier.pull(top: Dp, bottom: Dp = 0.dp) = layout { box, limits ->
+    val placed = box.measure(limits)
+    layout(placed.width, placed.height - (top + bottom).roundToPx()) { placed.place(0, -top.roundToPx()) }
+}
+
 /** 맨 위의 ‘이전’. 내용이 길어도 내려가지 않고 돌아간다 */
 @Composable
 fun Back(onClick: () -> Unit) = Box(
-    Modifier.offset(y = (-6).dp).clip(RoundedCornerShape(14.dp)).background(Card).press("back", onClick = onClick).heightIn(min = 52.dp)
+    Modifier.pull(6.dp, 4.dp).clip(RoundedCornerShape(14.dp)).background(Card).press("back", onClick = onClick).heightIn(min = 52.dp)
         .padding(start = 14.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
     Alignment.Center,
 ) { Words("‹ 이전", Type(17f, 700, 1.2f)) }

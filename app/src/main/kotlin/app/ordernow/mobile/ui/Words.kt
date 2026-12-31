@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -42,15 +43,24 @@ fun Words(
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val density = LocalDensity.current
     val style = type.style(scale).copy(textAlign = align, textDecoration = decoration)
-    val lines = remember(text, style, density, measurer) { TidyLines(text, style, measurer) }
+    val lines = remember(text, style, density, measurer) { TidyLines(text, style, measurer, type.line * with(density) { style.fontSize.toPx() }) }
     Layout(
-        modifier = modifier.semantics { this.text = AnnotatedString(text.replace('\n', ' ')) }.drawBehind { lines.drawn?.let { drawText(it, color) } },
+        modifier = modifier.semantics { this.text = AnnotatedString(text.replace('\n', ' ')) }.drawBehind { lines.drawn?.let { drawText(it, color, Offset(0f, -lines.over)) } },
         measurePolicy = lines,
     )
 }
 
-private class TidyLines(private val source: String, private val style: TextStyle, private val measurer: TextMeasurer) : MeasurePolicy {
+private class TidyLines(
+    private val source: String,
+    private val style: TextStyle,
+    private val measurer: TextMeasurer,
+    private val lineHeight: Float,
+) : MeasurePolicy {
     var drawn: TextLayoutResult? = null
+
+    /** 줄 높이를 글자보다 좁게 잡았을 때 위로 남는 자리. 시스템이 첫 줄과 끝 줄에는 도로 붙여 주므로 뺀다 */
+    var over = 0f
+
     private val widths = HashMap<String, Float>()
 
     // 한 줄로 잰 값은 올림된 정수다. 딱 맞는 줄이 다시 접히지 않는다
@@ -61,6 +71,8 @@ private class TidyLines(private val source: String, private val style: TextStyle
         return measurer.measure(text, style, constraints = Constraints(maxWidth = maxWidth))
     }
 
+    private fun TextLayoutResult.tall() = minOf(size.height, ceil(lineCount * lineHeight).toInt())
+
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints) = run {
         val result = lay(constraints.maxWidth).let { first ->
             // 폭이 정해져 있으면 그 폭 안에서 가운데로 맞춘다
@@ -68,7 +80,8 @@ private class TidyLines(private val source: String, private val style: TextStyle
             else measurer.measure(first.layoutInput.text, style, constraints = Constraints(minWidth = constraints.minWidth, maxWidth = constraints.maxWidth))
         }
         drawn = result
-        layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.size.height)) {}
+        over = (result.size.height - result.tall()) / 2f
+        layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.tall())) {}
     }
 
     /** 가장 넓은 낱말. 이보다 좁으면 낱말이 갈라진다 */
@@ -78,7 +91,7 @@ private class TidyLines(private val source: String, private val style: TextStyle
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) =
         ceil(source.split('\n').maxOf(::width)).toInt()
 
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = lay(width).size.height
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = lay(width).tall()
 
-    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = lay(width).size.height
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = lay(width).tall()
 }

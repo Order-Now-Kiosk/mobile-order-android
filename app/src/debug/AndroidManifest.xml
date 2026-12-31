@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 개발 빌드에서만: 같은 와이파이의 더미 서버(http://)에 붙고, 서버 주소를 바꾼다 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <application android:networkSecurityConfig="@xml/dev_network">
+        <activity android:name=".MainActivity">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/dev_shortcuts" />
+        </activity>
+        <activity
+            android:name=".dev.ServerActivity"
+            android:exported="true"
+            android:label="@string/dev_server"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

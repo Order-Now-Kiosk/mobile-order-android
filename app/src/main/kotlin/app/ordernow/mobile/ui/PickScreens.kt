@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -30,7 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -86,7 +90,7 @@ fun ShopScreen(m: AppModel) {
                 Heading("여기서 주문할까요?", above = "가장 가까운 매장")
                 Tell(m)
                 Panel {
-                    Words(shops.nearest.name, Type(28f, 700, 1.25f), align = TextAlign.Center)
+                    Words(shops.nearest.name, Strong.copy(line = 1.25f), align = TextAlign.Center)
                     Words(shops.nearest.where(), Body, Modifier.padding(top = 6.dp), SubInk, TextAlign.Center)
                 }
                 if (shops.nearest.open) Big("네, 여기서 할게요") { m.openStore(shops.nearest) }
@@ -132,7 +136,7 @@ private fun NameSearch(m: AppModel) {
 
 /** 줄이 이어지는 목록 */
 @Composable
-private fun Rows(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.offset(y = (-8).dp), content = content)
+private fun Rows(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.pull(8.dp), content = content)
 
 /* ── 앱 첫 화면 ── */
 
@@ -162,7 +166,7 @@ fun HomeScreen(m: AppModel, saved: Saved) {
         Tell(m)
         if (again) {
             Picks(m, menu, picks, "지난번처럼 드실까요?", "그대로 담기", Look.MAIN)
-            Words("다른 걸 드시려면 아래에서 고르세요", Type(18f, 700, 1.35f), Modifier.fillMaxWidth().offset(y = 2.dp), SubInk, TextAlign.Center)
+            Words("다른 걸 드시려면 아래에서 고르세요", Type(18f, 700, 1.35f), Modifier.pull(2.dp, 6.dp).fillMaxWidth(), SubInk, TextAlign.Center)
             Kinds(m, menu, "다른 메뉴")
         } else {
             Kinds(m, menu, if (count > 0) "더 고를 메뉴" else "무엇을 드실래요?")
@@ -339,10 +343,14 @@ fun ItemScreen(m: AppModel) {
 private fun Choices(group: OptionGroup, picked: List<String>, sold: Set<String>, need: Need?, onPick: (String) -> Unit) {
     val here = remember { BringIntoViewRequester() }
     LaunchedEffect(need) { if (need != null) here.bringIntoView() }
-    val mark = if (need == null) Modifier else Modifier.border(4.dp, Orange, RoundedCornerShape(20.dp)).padding(12.dp)
+    val mark = if (need == null) Modifier else Modifier.drawBehind {
+        // 자리를 밀지 않게 묶음 바깥에 그린다
+        val gap = 10.dp.toPx()
+        drawRoundRect(Orange, Offset(-gap, -gap), Size(size.width + gap * 2, size.height + gap * 2), CornerRadius(24.dp.toPx()), Stroke(4.dp.toPx()))
+    }
     Column(Modifier.bringIntoViewRequester(here).then(mark), Arrangement.spacedBy(10.dp)) {
         Words(group.easyName, Name, Modifier.padding(top = 6.dp).semantics { heading() })
-        if (!group.single) Words("여러 개 고를 수 있어요", Small, Modifier.offset(y = (-6).dp), SubInk)
+        if (!group.single) Words("여러 개 고를 수 있어요", Small, Modifier.pull(6.dp), SubInk)
         group.options.forEach { Choice(group, it, it.optionId in picked, soldKey(group.groupId, it.optionId) in sold) { onPick(it.optionId) } }
     }
 }
