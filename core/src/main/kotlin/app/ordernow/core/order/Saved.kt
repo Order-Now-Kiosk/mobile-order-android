@@ -27,6 +27,8 @@ data class Visit(
     val atStore: Boolean = true,
     /** 키오스크에서 돌아온 주문. 매장·포장을 다시 묻지 않는다 */
     val returned: Boolean = false,
+    /** QR코드를 보였거나 대 놓고 답을 못 들었다. 이때까지는 키오스크가 받을 수 있어서 화면을 떠나도 듣는다 */
+    val offeredUntil: Long? = null,
     /** 앱에서 내려고 만든, 아직 돈을 내지 않은 주문 */
     val unpaid: Order? = null,
     /** 보냈는데 결과를 아직 모르는 결제 */
@@ -71,8 +73,9 @@ data class Saved(
     val waitingStores: Set<String>
         get() = making.map { it.storeId }.toSet() + listOfNotNull(liveHandoff?.storeId) + visits.filterValues { it.paying }.keys
 
-    /** 앱을 보는 동안에는 돌려받을 돈까지 듣는다. 이것 때문에 화면을 끈 뒤에도 돌지는 않는다 */
-    val followedStores: Set<String> get() = waitingStores + orders.filter { it.refunding }.map { it.storeId }
+    /** 앱을 보는 동안에는 돌려받을 돈과 키오스크가 받았을지 모르는 메뉴까지 듣는다. 이것 때문에 화면을 끈 뒤에도 돌지는 않는다 */
+    val followedStores: Set<String>
+        get() = waitingStores + orders.filter { it.refunding }.map { it.storeId } + visits.filterValues { it.offeredUntil != null }.keys
 
     fun withVisit(storeId: String, change: (Visit) -> Visit): Saved {
         val visit = visits[storeId] ?: return this
@@ -114,7 +117,7 @@ data class Saved(
             .copy(handoff = fresh, handoffOrder = handoffOrder?.takeIf { it.orderId == fresh.currentOrderId })
         return when (fresh.status) {
             HandoffStatus.COMPLETED -> next.copy(visits = visits - fresh.storeId)
-            HandoffStatus.PENDING, HandoffStatus.CLAIMED -> next.withVisit(fresh.storeId) { it.withCart(fresh.cart) }
+            HandoffStatus.PENDING, HandoffStatus.CLAIMED -> next.withVisit(fresh.storeId) { it.withCart(fresh.cart).copy(offeredUntil = null) }
             // 키오스크에서 고친 내용까지 돌아온다
             HandoffStatus.RELEASED -> next.withVisit(fresh.storeId) { it.withCart(fresh.cart).copy(returned = fresh.cart.fulfillment != null) }
             HandoffStatus.DECLINED, HandoffStatus.EXPIRED, HandoffStatus.CANCELLED -> next

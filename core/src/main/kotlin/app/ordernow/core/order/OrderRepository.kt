@@ -25,14 +25,18 @@ import app.ordernow.core.nfc.KioskLink
 import app.ordernow.core.place.atStore
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -83,8 +87,6 @@ class OrderRepository(
     /** 회원 로그인이 풀렸다. 휴대폰 번호를 다시 확인해야 앞의 주문을 이어서 본다 */
     val loginLost get() = api.loginLost
 
-    /** QR코드를 띄워 둔 매장. 키오스크가 읽었는지 듣는다 */
-    private val showingCode = MutableStateFlow<String?>(null)
     private val catalogs = ConcurrentHashMap<String, Catalog>()
 
     /** 장바구니를 묻고 바꾸는 일은 하나씩 한다. 그래서 답은 늘 가장 새것이다 */
@@ -364,7 +366,7 @@ class OrderRepository(
     /** QR코드에 담을 일회용 번호. 메뉴나 금액은 들어 있지 않다 */
     suspend fun handoffCode(storeId: String): HandoffCode = turn.withLock {
         dropUnpaid(storeId)
-        orCatchUp(storeId) { api.createHandoffCode(visit(storeId).cart, state.value.textLevel) }
+        orCatchUp(storeId) { api.createHandoffCode(visit(storeId).cart, state.value.textLevel) }.also { offer(storeId) }
     }
 
     /** 휴대폰을 댄 키오스크로 넘긴다. 두 번 대도 인계는 하나다 */
@@ -372,52 +374,73 @@ class OrderRepository(
         val handoff = turn.withLock {
             if (state.value.liveHandoff?.storeId == storeId) return
             dropUnpaid(storeId)
-            orCatchUp(storeId) { api.createHandoff(visit(storeId).cart, link, state.value.textLevel) }
+            try {
+                orCatchUp(storeId) { api.createHandoff(visit(storeId).cart, link, state.value.textLevel) }
+            } catch (e: ApiException) {
+                if (e.temporary) offer(storeId)
+                throw e
+            }
         }
         put(handoff)
     }
 
+    /** 이 매장의 메뉴를 키오스크가 받을 수 있다. 못 들어도 끝날 때 한 번은 확인한다 */
+    private fun offer(storeId: String) = update { it.withVisit(storeId) { v -> v.copy(offeredUntil = now() + CODE_LIFE_MS) } }
+
     /** ‘휴대폰에서 메뉴 고치기’. 바로 돌아오지 않으면 키오스크가 단말기를 거둘 때까지 기다린다 */
     suspend fun takeBack() {
         val handoff = state.value.liveHandoff ?: return
+        val id = handoff.handoffId
         try {
-            handoffTurn.withLock {
-                put(if (handoff.status == HandoffStatus.PENDING) api.cancelHandoff(handoff.handoffId) else api.releaseHandoff(handoff.handoffId))
+            if (handoff.status == HandoffStatus.PENDING) {
+                try {
+                    return handoffTurn.withLock { put(api.cancelHandoff(id)) }
+                } catch (e: ApiException) {
+                    if (e.code != "HANDOFF_CLOSED") throw e
+                    // 그 사이에 키오스크가 받았으면 돌려 달라고 한다
+                    refreshHandoff(id)
+                    if (state.value.liveHandoff?.status != HandoffStatus.CLAIMED) return
+                }
             }
+            handoffTurn.withLock { put(api.releaseHandoff(id)) }
         } catch (e: ApiException) {
             if (e.code != "HANDOFF_CLOSED" && e.code != "ALREADY_PAID") throw e
-            refreshHandoff(handoff.handoffId)
+            refreshHandoff(id)
         }
-    }
-
-    fun showCode(storeId: String?) {
-        showingCode.value = storeId
     }
 
     /* ── 소식 ── */
 
     /** 끝나지 않은 주문이나 인계가 있는 동안 듣는다. 앱이 앞에 있거나 알림을 맡은 서비스가 돌 때 부른다 */
     suspend fun follow() {
-        combine(state, showingCode) { s, code -> s.followedStores + setOfNotNull(code) }.distinctUntilChanged().collectLatest { stores ->
+        state.map { it.followedStores }.distinctUntilChanged().collectLatest { stores ->
             coroutineScope { stores.forEach { launch { listen(it) } } }
         }
     }
 
-    private suspend fun listen(storeId: String) = coroutineScope {
-        val connected = MutableStateFlow(false)
-        launch {
-            events.watch(storeId).collect { live ->
-                connected.value = live != Live.Lost
-                when (live) {
-                    Live.Connected -> tryOrSkip { catchUp(storeId) }
-                    Live.Lost -> Unit
-                    is Live.Event -> tryOrSkip { heard(storeId, live) }
-                }
+    /** 붙어 있지 않거나, 붙어 있어도 다시 읽지 못한 소식이 있으면 읽을 때까지 2초마다 모두 묻는다 */
+    private suspend fun listen(storeId: String) {
+        var connected = false
+        var behind = false
+        val ticks = flow {
+            while (true) {
+                delay(POLL_MS)
+                emit(null)
             }
         }
-        while (true) {
-            delay(POLL_MS)
-            if (!connected.value) tryOrSkip { catchUp(storeId) }
+        merge(events.watch(storeId), ticks).buffer(Channel.RENDEZVOUS).collect { live ->
+            when (live) {
+                is Live.Event -> if (!done { heard(storeId, live) }) behind = true
+                Live.Lost -> connected = false
+                Live.Connected, null -> {
+                    val offered = state.value.visits[storeId]?.offeredUntil
+                    val over = offered != null && now() > offered
+                    if (live != null || !connected || behind || over) behind = !catchUp(storeId)
+                    if (live != null) connected = true
+                    // 그 사이에 새 QR코드를 보였으면 다시 그때까지 듣는다
+                    if (over && !behind) update { it.withVisit(storeId) { v -> if (v.offeredUntil == offered) v.copy(offeredUntil = null) else v } }
+                }
+            }
         }
     }
 
@@ -435,13 +458,15 @@ class OrderRepository(
         }
     }
 
-    /** 놓친 것이 없게 이 매장의 끝나지 않은 일을 모두 다시 읽는다 */
-    private suspend fun catchUp(storeId: String) {
+    /** 놓친 것이 없게 이 매장의 끝나지 않은 일을 모두 다시 읽는다. 하나라도 못 읽었으면 false */
+    private suspend fun catchUp(storeId: String): Boolean {
         val s = state.value
-        s.orders.filter { it.storeId == storeId && (!it.done || it.refunding) }.forEach { refreshOrForget(it.orderId) }
-        s.visits[storeId]?.takeIf { it.paying }?.unpaid?.let { refreshOrForget(it.orderId) }
-        s.liveHandoff?.takeIf { it.storeId == storeId }?.let { refreshHandoff(it.handoffId) }
-        if (showingCode.value == storeId && s.liveHandoff == null) turn.withLock { reload(storeId) }
+        val visit = s.visits[storeId]
+        val here = s.orders.filter { it.storeId == storeId && (!it.done || it.refunding) } + listOfNotNull(visit?.unpaid?.takeIf { visit.paying })
+        val asks = here.map { suspend { refreshOrForget(it.orderId) } } +
+            listOfNotNull(s.liveHandoff?.takeIf { it.storeId == storeId }?.let { suspend { refreshHandoff(it.handoffId) } }) +
+            listOfNotNull(visit?.offeredUntil?.let { suspend { turn.withLock { reload(storeId) } } })
+        return asks.map { done(it) }.all { it }
     }
 
     /** 담은 메뉴가 서버와 달라 거절되면 맞춘 다음에 알린다 */
@@ -478,19 +503,23 @@ class OrderRepository(
     }
 
     /** 앱에서 지운다. 취소된 주문을 손님이 보았거나, 서버에 이제 없는 주문이다 */
-    fun forget(orderId: String) = update { it.without(orderId) }
+    fun forget(orderId: String) {
+        update { it.without(orderId) }
+    }
 
     /** 끝난 인계를 손님에게 알렸다 */
-    fun forgetHandoff() = update { it.withoutHandoff() }
+    fun forgetHandoff() {
+        update { it.withoutHandoff() }
+    }
 
-    private suspend fun refreshHandoff(handoffId: String) = handoffTurn.withLock {
+    private suspend fun refreshHandoff(handoffId: String): Unit = handoffTurn.withLock {
         val fresh = try {
             api.getHandoff(handoffId)
         } catch (e: ApiException) {
             if (e.code != "NOT_FOUND") throw e
             null
         }
-        if (fresh == null) forgetHandoff() else put(fresh)
+        if (fresh != null) put(fresh) else forgetHandoff()
     }
 
     /** 인계와 그 주문을 한 번에 바꾼다. 나눠 바꾸면 ‘끝난 인계’와 ‘아직 없는 주문’ 사이에서 듣기가 멈춘다 */
@@ -510,10 +539,11 @@ class OrderRepository(
         notice?.let(onNotice)
     }
 
-    /** 뒤에서 도는 확인은 실패해도 조용히 다음 번에 다시 한다 */
-    private suspend fun tryOrSkip(block: suspend () -> Unit) = try {
-        block()
+    /** 뒤에서 도는 확인은 실패해도 조용하다. 다시 물어야 하면 false. 서버가 거절한 것은 다시 물어도 같다 */
+    private suspend fun done(ask: suspend () -> Unit): Boolean = try {
+        ask()
+        true
     } catch (e: ApiException) {
-        Unit
+        !e.temporary && e.code != "RATE_LIMITED"
     }
 }

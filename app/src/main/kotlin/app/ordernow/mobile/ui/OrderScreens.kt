@@ -53,6 +53,7 @@ import app.ordernow.core.model.PaymentStatus
 import app.ordernow.core.model.Receipt
 import app.ordernow.core.order.Saved
 import app.ordernow.core.order.refundWords
+import app.ordernow.core.order.waiting
 import app.ordernow.core.text.toward
 import app.ordernow.core.text.won
 import app.ordernow.mobile.dummy.ClaimedButton
@@ -167,7 +168,6 @@ private const val LONG_MS = 10_000L
 fun SentScreen(m: AppModel, saved: Saved) {
     val handoff = saved.handoff ?: return
     val order = saved.handoffOrder?.takeIf { it.status != OrderStatus.CANCELLED }
-    val payment = order?.payment?.status
     // 키오스크가 곧바로 카드 화면으로 가지 못하면 거기서 이어 고르게 한다
     var late by remember(handoff.handoffId) { mutableStateOf(false) }
     LaunchedEffect(handoff.status, order == null) {
@@ -185,15 +185,8 @@ fun SentScreen(m: AppModel, saved: Saved) {
             long = true
         }
     }
-    val paying = payment == PaymentStatus.PROCESSING || payment == PaymentStatus.UNKNOWN || order?.paid == true
-    val (title, note) = when {
-        paying && m.takingBack -> "이미 카드를 읽었어요" to "지금 결제하고 있어요."
-        paying -> "결제하고 있어요\n카드를 빼지 마세요" to ""
-        m.takingBack -> "가져오는 중이에요" to if (long) "키오스크에서 ‘이전’을 눌러 주세요." else ""
-        payment == PaymentStatus.FAILED -> "결제가\n안 됐어요" to "돈은 나가지 않았어요. 고른 메뉴는 그대로 있어요. 키오스크에서 다른 카드로 다시 해 주세요."
-        late -> "키오스크에서\n이어서 주문하세요" to "아직 결제 전이에요."
-        else -> "메뉴를 넘겼어요\n카드를 꽂아 주세요" to "아직 결제 전이에요. 카드 넣는 곳은 키오스크 아래에 있어요."
-    }
+    val paying = order != null && (order.payment.waiting || order.paid)
+    val (title, note) = sentWords(handoff.status, order?.payment?.status, paying, m.takingBack, late, long)
     Page(m.message) {
         Middle {
             Words(title, Title, align = TextAlign.Center)
@@ -202,6 +195,17 @@ fun SentScreen(m: AppModel, saved: Saved) {
         }
         if (!paying && !m.takingBack) Big("휴대폰에서 메뉴 고치기", Look.PLAIN) { m.takeBack() }
     }
+}
+
+/** 넘긴 뒤의 제목과 그 아래 말 */
+internal fun sentWords(handoff: HandoffStatus, payment: PaymentStatus?, paying: Boolean, takingBack: Boolean, late: Boolean, long: Boolean) = when {
+    paying && takingBack -> "이미 카드를 읽었어요" to "지금 결제하고 있어요."
+    paying -> "결제하고 있어요\n카드를 빼지 마세요" to ""
+    takingBack -> "가져오는 중이에요" to if (long) "키오스크에서 ‘이전’을 눌러 주세요." else ""
+    handoff == HandoffStatus.PENDING -> "메뉴를 넘기고 있어요" to "잠깐만 기다려 주세요."
+    payment == PaymentStatus.FAILED -> "결제가\n안 됐어요" to "돈은 나가지 않았어요. 고른 메뉴는 그대로 있어요. 키오스크에서 다른 카드로 다시 해 주세요."
+    late -> "키오스크에서\n이어서 주문하세요" to "아직 결제 전이에요."
+    else -> "메뉴를 넘겼어요\n카드를 꽂아 주세요" to "아직 결제 전이에요. 카드 넣는 곳은 키오스크 아래에 있어요."
 }
 
 /* ── 번호 ── */

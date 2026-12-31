@@ -67,7 +67,7 @@ data class Touch(
     /** 받은 QR코드의 글. 못 받았으면 null */
     val code: String? = null,
     val codeLost: Boolean = false,
-    /** 받은 때 */
+    /** 서버에 달라고 한 때 */
     val codeAt: Long = 0,
     /** 휴대폰을 대면 읽는다. 60초 동안 대지 않으면 멈춘다 */
     val reading: Boolean = true,
@@ -75,6 +75,9 @@ data class Touch(
 
 /** 담기를 눌렀는데 아직 안 고른 묶음. 다시 누르면 [time] 이 늘어 한 번 더 알려 준다 */
 data class Need(val groupId: String, val time: Int)
+
+/** 고르던 장바구니가 있어야 하는 화면 */
+private val WITH_CART = setOf(Screen.CART, Screen.WHERE, Screen.PAY, Screen.CARD, Screen.SURE, Screen.HANDOFF)
 
 private const val READ_MS = 60_000L
 private const val SLOW_MS = 1_000L
@@ -157,6 +160,14 @@ class AppModel(val graph: Graph) : ViewModel() {
             orders.saved.map { it.handoff }.distinctUntilChanged { a, b -> a?.handoffId == b?.handoffId && a?.status == b?.status }.collect(::handoffChanged)
         }
         viewModelScope.launch {
+            var before = emptySet<String>()
+            orders.saved.map { it.visits.keys }.distinctUntilChanged().collect { now ->
+                // 고르던 것을 키오스크가 벌써 냈다
+                if (storeId in before - now && !paying && screen in WITH_CART) alreadyPaid("이미 결제했어요.".takeIf { screen != Screen.HANDOFF })
+                before = now
+            }
+        }
+        viewModelScope.launch {
             var ready = emptySet<String>()
             orders.saved.map { it.orders }.distinctUntilChanged().collect { now ->
                 val fresh = now.filter { it.status == OrderStatus.READY }.map { it.orderId }.toSet()
@@ -224,13 +235,18 @@ class AppModel(val graph: Graph) : ViewModel() {
             e.code == "CART_LOCKED" || screen == Screen.HANDOFF && e.code in CART_PROBLEMS -> go(Screen.CART, e.message)
             e.code == "STORE_CLOSED" -> openShops(e.message)
             e.code == "PAYMENT_IN_PROGRESS" && awaitPayment() -> Unit
-            e.code == "ALREADY_PAID" -> {
-                val paid = saved.making.lastOrNull { it.storeId == storeId }
-                if (paid != null) openTicket(paid.orderId) else if (visit == null) go(if (catalog == null) Screen.SHOP else Screen.HOME)
-                said = e.message
-            }
+            e.code == "ALREADY_PAID" -> alreadyPaid(e.message)
+            // 끝난 인계의 매장을 못 열었다. 보일 것이 없는 화면에 남지 않는다
+            screen == Screen.SENT && saved.handoff == null -> openShops(e.message)
             else -> said = e.message
         }
+    }
+
+    /** 이 매장에서 고르던 것을 냈으면 그 번호를 보인다 */
+    private fun alreadyPaid(say: String?) {
+        val paid = saved.making.lastOrNull { it.storeId == storeId }
+        if (paid != null) openTicket(paid.orderId) else if (visit == null || screen == Screen.SENT) go(if (catalog == null) Screen.SHOP else Screen.HOME)
+        said = say
     }
 
     /* ── 시작 ── */
@@ -521,14 +537,13 @@ class AppModel(val graph: Graph) : ViewModel() {
         go(Screen.HANDOFF)
         stopTouch()
         touch = Touch(way)
-        orders.showCode(id)
         touchJob = viewModelScope.launch {
             // 서로 다른 더미를 쓰는 키오스크에는 QR코드의 글을 대신 넣는다
             if (way == HandoffWay.QR || graph.connector.dummy?.separate == true) {
                 launch {
                     try {
-                        freshCodes { orders.handoffCode(id) }.collect {
-                            touch = touch?.copy(code = it?.qrText, codeLost = it == null, codeAt = SystemClock.elapsedRealtime())
+                        freshCodes(SystemClock::elapsedRealtime) { orders.handoffCode(id) }.collect {
+                            touch = touch?.copy(code = it?.qrText, codeLost = it == null, codeAt = it?.askedAt ?: 0)
                         }
                     } catch (e: ApiException) {
                         if (e.code != "CART_LOCKED") go(Screen.CART, e.message)
@@ -551,7 +566,6 @@ class AppModel(val graph: Graph) : ViewModel() {
     private fun stopTouch() {
         touchJob?.cancel()
         touch = null
-        orders.showCode(null)
     }
 
     /** 휴대폰을 댄 순간. 태그에서 떨어지기 전에 할 일을 이 스레드에서 마친다 */
@@ -638,11 +652,16 @@ class AppModel(val graph: Graph) : ViewModel() {
     }
 
     private fun handoffChanged(handoff: Handoff?) {
-        handoff ?: return
+        if (handoff == null) {
+            // 서버에 이제 없는 인계다
+            if (screen == Screen.SENT && !working) if (visit?.cart?.lines.isNullOrEmpty()) alreadyPaid(null) else go(Screen.CART)
+            return
+        }
+        val from = handoff.storeId
         when (handoff.status) {
             // 넘긴 동안에는 고칠 수 없다. 대자마자 다른 화면으로 갔어도 알린다
             HandoffStatus.PENDING, HandoffStatus.CLAIMED ->
-                if (handoff.storeId == storeId && screen !in setOf(Screen.SHOP, Screen.SENT, Screen.TICKET)) go(Screen.SENT)
+                if (from == storeId && screen !in setOf(Screen.SHOP, Screen.SENT, Screen.TICKET)) go(Screen.SENT)
             HandoffStatus.COMPLETED -> ended {
                 cardOut = true
                 viewModelScope.launch {
@@ -651,10 +670,10 @@ class AppModel(val graph: Graph) : ViewModel() {
                 }
                 handoff.currentOrderId?.let(::openTicket) ?: openShops()
             }
-            HandoffStatus.RELEASED -> ended { back(Screen.CART, "고른 메뉴가 돌아왔어요. 돈은 나가지 않았어요.") }
-            HandoffStatus.CANCELLED -> ended { back(Screen.PAY, "고른 메뉴가 돌아왔어요. 돈은 나가지 않았어요.") }
-            HandoffStatus.DECLINED -> ended { back(Screen.PAY, "키오스크에서 받지 못했어요. 고른 메뉴는 그대로 있어요.") }
-            HandoffStatus.EXPIRED -> ended { back(Screen.PAY, "시간이 지났어요. 휴대폰을 다시 대 주세요.") }
+            HandoffStatus.RELEASED -> ended { back(from, Screen.CART, "고른 메뉴가 돌아왔어요. 돈은 나가지 않았어요.") }
+            HandoffStatus.CANCELLED -> ended { back(from, Screen.PAY, "고른 메뉴가 돌아왔어요. 돈은 나가지 않았어요.") }
+            HandoffStatus.DECLINED -> ended { retouch(from, "키오스크에서 받지 못했어요. 고른 메뉴는 그대로 있어요.") }
+            HandoffStatus.EXPIRED -> ended { retouch(from, "시간이 지났어요. 휴대폰을 다시 대 주세요.") }
         }
     }
 
@@ -662,12 +681,21 @@ class AppModel(val graph: Graph) : ViewModel() {
     private fun ended(show: () -> Unit) {
         takingBack = false
         orders.forgetHandoff()
-        if (screen == Screen.SENT) show()
+        if (screen == Screen.SENT || screen == Screen.HANDOFF) show()
     }
 
-    private fun back(to: Screen, say: String) {
-        val v = saved.visits.values.find { it.returned } ?: visit ?: return openShops()
-        if (catalog?.storeId == v.store.storeId) go(to, say) else work { enter(v.store, to, say) }
+    /** 넘겼던 매장 [from] 으로 돌아간다 */
+    private fun back(from: String, to: Screen, say: String) {
+        val store = saved.visits[from]?.store ?: return openShops(say)
+        if (catalog?.storeId == from) go(to, say) else work { enter(store, to, say) }
+    }
+
+    /** 키오스크가 받지 않았다. 댄 채로 두어도 또 넘어가지 않게 ‘다시 대기’를 누를 때까지 읽지 않는다 */
+    private fun retouch(from: String, say: String) {
+        if (catalog?.storeId != from || HandoffWay.NFC !in ways) return back(from, Screen.PAY, say)
+        stopTouch()
+        go(Screen.HANDOFF, say)
+        touch = Touch(HandoffWay.NFC, reading = false)
     }
 
     /* ── 번호 ── */

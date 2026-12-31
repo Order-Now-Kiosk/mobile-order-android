@@ -3,6 +3,7 @@ package app.ordernow.core.order
 import app.ordernow.core.model.HandoffCode
 import app.ordernow.core.net.ApiException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -17,14 +18,16 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class CodesTest {
     private var fetched = 0
+    private var slow = 0L
     private var problem: ApiException? = null
     private val seen = mutableListOf<Pair<Long, String?>>()
 
     private fun TestScope.watch() = backgroundScope.launch {
-        freshCodes {
+        freshCodes({ currentTime }) {
+            delay(slow)
             problem?.let { throw it }
             HandoffCode("c${++fetched}", "ON1/coffee/c$fetched", "")
-        }.collect { seen += currentTime to it?.code }
+        }.collect { seen += currentTime to it?.qrText?.substringAfterLast('/') }
     }
 
     @Test
@@ -47,6 +50,14 @@ class CodesTest {
     }
 
     @Test
+    fun `답이 늦게 온 QR코드는 물은 때부터 60초까지만 보인다`() = runTest {
+        slow = 12_000
+        watch()
+        advanceTimeBy(62_001)
+        assertEquals(listOf(12_000L to "c1", 60_000L to null, 62_000L to "c2"), seen)
+    }
+
+    @Test
     fun `처음부터 끊겨 있으면 바로 알린다`() = runTest {
         problem = ApiException.offline()
         watch()
@@ -60,7 +71,7 @@ class CodesTest {
         var code = ""
         launch {
             try {
-                freshCodes { throw problem!! }.collect()
+                freshCodes({ currentTime }) { throw problem!! }.collect()
             } catch (e: ApiException) {
                 code = e.code
             }

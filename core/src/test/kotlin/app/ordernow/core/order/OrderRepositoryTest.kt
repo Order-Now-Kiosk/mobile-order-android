@@ -307,6 +307,49 @@ class OrderRepositoryTest {
     }
 
     @Test
+    fun `되가져오는 사이에 키오스크가 받았으면 받은 것을 돌려 달라고 한다`() = runTest {
+        box.saved = box.saved!!.copy(handoff = handoff(HandoffStatus.PENDING))
+        answers["POST /v1/handoffs/hnd_1/cancel"] = { error(409, "HANDOFF_CLOSED") }
+        answers["GET /v1/handoffs/hnd_1"] = { ok(json.encodeToString(handoff(HandoffStatus.CLAIMED))) }
+        answers["POST /v1/handoffs/hnd_1/release"] = { ok(json.encodeToString(handoff(HandoffStatus.RELEASED))) }
+        orders.takeBack()
+        assertEquals(HandoffStatus.RELEASED, orders.saved.value.handoff?.status)
+        assertTrue(now.returned)
+    }
+
+    @Test
+    fun `붙어 있어도 소식을 다시 읽지 못했으면 읽을 때까지 다시 묻는다`() = runTest {
+        box.saved = Saved(orders = listOf(order()))
+        val get = "GET /v1/orders/ord_1"
+        answers[get] = { ok(order()) }
+        backgroundScope.launch { orders.follow() }
+        runCurrent()
+        val socket = transport.sockets.single().listener
+        socket.opened()
+        runCurrent()
+        val before = asked(get)
+        answers[get] = { if (asked(get) <= before + 3) error(500, "INTERNAL") else ok(order(status = OrderStatus.READY, revision = 2)) }
+        socket.message("""{"eventId":"evt_1","type":"order.ready","entityId":"ord_1","revision":2,"data":{"orderId":"ord_1"}}""")
+        advanceTimeBy(20_000)
+        assertEquals(OrderStatus.READY, orders.saved.value.making.single().status)
+        val done = asked(get)
+        advanceTimeBy(20_000)
+        assertEquals(done, asked(get))
+    }
+
+    @Test
+    fun `하나를 못 읽어도 나머지는 맞춘다`() = runTest {
+        box.saved = Saved(orders = listOf(order("ord_1"), order("ord_2")))
+        answers["GET /v1/orders/ord_1"] = { error(500, "INTERNAL") }
+        answers["GET /v1/orders/ord_2"] = { ok(order("ord_2", OrderStatus.READY, revision = 2)) }
+        backgroundScope.launch { orders.follow() }
+        runCurrent()
+        transport.sockets.single().listener.opened()
+        advanceTimeBy(20_000)
+        assertEquals(listOf(OrderStatus.ACCEPTED, OrderStatus.READY), orders.saved.value.making.map { it.status })
+    }
+
+    @Test
     fun `키오스크가 안 받은 QR코드는 끊긴 것과 다르다`() = runTest {
         val claim = "POST /__dummy/handoffs/claimed"
         val dummy = DummyServer(transport, Guide(true, "browser", "bridge.html", false, Demo("123456")))

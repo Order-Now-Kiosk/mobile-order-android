@@ -6,10 +6,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.Handoff
+import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.HandoffWay
+import app.ordernow.core.model.Order
+import app.ordernow.core.model.OrderLine
+import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.model.Ticket
 import app.ordernow.core.order.popular
 import app.ordernow.mobile.ui.AppModel
 import app.ordernow.mobile.ui.Screen
+import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -150,6 +157,58 @@ class LeaveTest {
         main { m.takeBack() }
         until { m.screen == Screen.CART || m.screen == Screen.PAY }
         assertNotEquals(null, saved.visits["coffee"])
+    }
+
+    @Test
+    fun QR코드를_보이는_동안_키오스크가_내기까지_했으면_번호로_간다() {
+        fill()
+        main { m.startTouch(HandoffWay.QR) }
+        until { m.touch?.code != null }
+        val paid = paidOrder("coffee")
+        main { graph.orders.update { it.copy(orders = it.orders + paid, visits = it.visits - "coffee") } }
+        until { m.screen == Screen.TICKET }
+        assertEquals(paid.orderId, m.ticketId)
+        main { graph.orders.forget(paid.orderId) }
+    }
+
+    @Test
+    fun AC_08b_키오스크가_받지_않으면_까닭과_함께_다시_댈_수_있다() {
+        fill()
+        main {
+            m.go(Screen.SENT)
+            graph.orders.update { it.withHandoff(handoff(HandoffStatus.DECLINED, "coffee")) }
+        }
+        // NFC 가 없는 휴대폰이면 결제 방법에서 다시 고른다
+        val to = if (HandoffWay.NFC in m.ways) Screen.HANDOFF else Screen.PAY
+        until { m.screen == to && m.message != null }
+        assertEquals("키오스크에서 받지 못했어요. 고른 메뉴는 그대로 있어요.", m.message)
+        assertEquals(1, saved.visits.getValue("coffee").cart.itemCount)
+    }
+
+    @Test
+    fun 되돌아온_메뉴는_넘겼던_매장에서_연다() {
+        fill()
+        main { graph.orders.update { it.withVisit("coffee") { v -> v.copy(returned = true) } } }
+        enter("burger")
+        main { m.put(m.catalog!!.popular(emptySet())!!) }
+        until { m.screen == Screen.CART && !m.working }
+        main {
+            m.go(Screen.SENT)
+            graph.orders.update { it.withHandoff(handoff(HandoffStatus.RELEASED, "burger")) }
+        }
+        until { m.screen == Screen.CART && !m.working }
+        assertEquals("burger", m.storeId)
+    }
+
+    private fun handoff(status: HandoffStatus, storeId: String) =
+        Handoff("hof_${System.nanoTime()}", status, storeId, "3번 키오스크", saved.visits.getValue(storeId).cart)
+
+    private fun paidOrder(storeId: String): Order {
+        val line = OrderLine("ame", "아메리카노", quantity = 1, lineAmountWon = 4000)
+        return Order(
+            "ord_${System.nanoTime()}", storeId, "모은커피 시청점", Fulfillment.TAKEOUT, OrderStatus.ACCEPTED, 1, listOf(line), 4000,
+            ticket = Ticket(7), paidAt = "${Instant.now()}",
+        )
     }
 
     /** 하나를 담고 결제 방법 화면까지 간다 */

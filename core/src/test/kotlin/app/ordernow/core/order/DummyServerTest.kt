@@ -249,12 +249,10 @@ class DummyServerTest {
         orders.add("coffee", listOf(AME))
         orders.setFulfillment("coffee", Fulfillment.DINE_IN)
         scope.launch { orders.follow() }
-        orders.showCode("coffee")
         val code = orders.handoffCode("coffee")
         assertTrue(code.qrText.matches(Regex("ON1/coffee/[A-Za-z0-9_-]{22}")))
         control("POST", "handoffs/claimed", buildJsonObject { put("code", code.code) })
         until { it.liveHandoff?.status == HandoffStatus.CLAIMED }
-        orders.showCode(null)
         val locked = runCatching { orders.add("coffee", listOf(AME)) }.exceptionOrNull() as ApiException
         assertEquals("CART_LOCKED", locked.code)
         orders.takeBack()
@@ -294,7 +292,6 @@ class DummyServerTest {
         orders.add("coffee", listOf(AME))
         orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
         scope.launch { orders.follow() }
-        orders.showCode("coffee")
         kiosk.say("scan ${orders.handoffCode("coffee").qrText}")
         until { it.handoffOrder?.payment?.status == PaymentStatus.AWAITING_CARD }
         orders.takeBack()
@@ -382,6 +379,35 @@ class DummyServerTest {
         assertEquals(PaymentStatus.SUCCEEDED, orders.saved.value.making.single().payment?.status)
         orders.add("coffee", listOf(AME))
         assertEquals(1, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `QR코드 화면을 떠난 뒤에 키오스크가 읽고 내도 번호가 저절로 온다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        val code = orders.handoffCode("coffee").qrText
+        scope.launch { orders.follow() }
+        kiosk.say("scan $code")
+        until { it.liveHandoff?.status == HandoffStatus.CLAIMED }
+        kiosk.say("pay")
+        until { s -> s.making.any { it.ticket != null } }
+        assertTrue(orders.saved.value.visits.isEmpty())
+    }
+
+    @Test
+    fun `끊긴 사이에 키오스크가 읽고 내기까지 해도 이어지면 번호가 온다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        kiosk.say("scan ${orders.handoffCode("coffee").qrText}")
+        kiosk.say("pay")
+        open()
+        scope.launch { orders.follow() }
+        until { s -> s.making.any { it.ticket != null } }
+        assertTrue(orders.saved.value.visits.isEmpty())
     }
 
     @Test
