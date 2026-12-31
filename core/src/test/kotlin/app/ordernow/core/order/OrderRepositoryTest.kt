@@ -32,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -157,15 +158,60 @@ class OrderRepositoryTest {
         assertTrue(orders.saved.value.visits.isEmpty())
     }
 
+    private val paymentKeys get() = transport.requests.filter { it.name == PAYMENT }.map { it.headers["idempotency-key"] to it.body }.toSet()
+
     @Test
-    fun `두 번째 카드를 보내지 못했으면 거절이 아니라 못 보냈다고 한다`() = runTest {
+    fun `결제가 늦게 닿을 수 있으면 안 나갔다고 하지 않고 같은 키로 다시 보내 확인한다`() = runTest {
         val failed = fresh.copy(payment = attempt("att_1", PaymentStatus.FAILED))
+        var paid = failed
         answers[ORDER] = { ok(failed) }
+        answers[PAYMENT] = {
+            if (asked(PAYMENT) < 5) throw IOException()
+            paid = order(revision = 2)
+            ok(json.encodeToString(attempt("att_2", PaymentStatus.PROCESSING)))
+        }
+        answers["GET /v1/orders/ord_1"] = { ok(paid) }
+        assertEquals(128, orders.pay("coffee", "card", 4000).ticket?.number)
+        assertEquals(1, paymentKeys.size)
+    }
+
+    @Test
+    fun `결제를 보내다 앱이 꺼졌으면 다시 켜서 같은 키와 카드로 확인한다`() = runTest {
+        answers[ORDER] = { ok(fresh) }
         answers[PAYMENT] = { throw IOException() }
-        answers["GET /v1/orders/ord_1"] = { ok(failed) }
-        val problem = runCatching { orders.pay("coffee", "card", 4000) }.exceptionOrNull() as ApiException
-        assertEquals("PAYMENT_NOT_SENT", problem.code)
+        answers["GET /v1/orders/ord_1"] = { ok(fresh) }
+        val first = launch { orders.pay("coffee", "card", 4000) }
+        advanceTimeBy(500)
+        first.cancel()
+        val again = OrderRepository(Contract(client), EventStream(client), box, MemoryShelf()) {}
+        assertTrue(box.saved!!.visits.getValue("coffee").paying)
+        answers[PAYMENT] = { ok(json.encodeToString(attempt("att_1", PaymentStatus.PROCESSING))) }
+        answers["GET /v1/orders/ord_1"] = { if (asked(PAYMENT) < 2) ok(fresh) else ok(order(revision = 2)) }
+        assertEquals(128, again.awaitPayment("ord_1").ticket?.number)
+        assertEquals(1, paymentKeys.size)
+    }
+
+    @Test
+    fun `다시 보낸 결제를 서버가 거절하면 그때 안 나갔다고 한다`() = runTest {
+        answers[ORDER] = { ok(fresh) }
+        answers[PAYMENT] = { if (asked(PAYMENT) < 4) throw IOException() else error(409, "STORE_CLOSED") }
+        answers["GET /v1/orders/ord_1"] = { ok(fresh) }
+        assertEquals("STORE_CLOSED", (runCatching { orders.pay("coffee", "card", 4000) }.exceptionOrNull() as ApiException).code)
         assertFalse(now.paying)
+    }
+
+    @Test
+    fun `세션이 끝난 장바구니를 키오스크가 벌써 냈으면 다시 담지 않는다`() = runTest {
+        box.saved = box.saved!!.withVisit("coffee") { it.copy(session = session.copy(expiresAt = "2026-12-31T03:30:00Z")) }
+        val paid = order(id = "ord_9").copy(createdAt = "2026-12-31T03:10:00Z")
+        val before = order(id = "ord_8").copy(createdAt = "2026-12-31T02:50:00Z")
+        answers[CART] = { error(410, "SESSION_EXPIRED") }
+        answers["GET /v1/me/orders?limit=50"] = { ok("""{"orders":${json.encodeToString(listOf(paid, before))}}""") }
+        answers[SESSION] = { ok(json.encodeToString(session.copy(sessionId = "ses_2", cartId = "crt_2"))) }
+        answers["GET /v1/carts/crt_2"] = { ok(json.encodeToString(cart().copy(cartId = "crt_2", lines = emptyList()))) }
+        orders.enter(store())
+        assertTrue(now.cart.lines.isEmpty())
+        assertEquals(listOf("ord_9"), orders.saved.value.making.map { it.orderId })
     }
 
     @Test

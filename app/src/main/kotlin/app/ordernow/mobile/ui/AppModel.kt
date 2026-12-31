@@ -223,7 +223,8 @@ class AppModel(val graph: Graph) : ViewModel() {
             e.code == "STORE_CLOSED" -> openShops(e.message)
             e.code == "PAYMENT_IN_PROGRESS" && awaitPayment() -> Unit
             e.code == "ALREADY_PAID" -> {
-                saved.making.lastOrNull { it.storeId == storeId }?.let { openTicket(it.orderId) }
+                val paid = saved.making.lastOrNull { it.storeId == storeId }
+                if (paid != null) openTicket(paid.orderId) else if (visit == null) go(if (catalog == null) Screen.SHOP else Screen.HOME)
                 said = e.message
             }
             else -> said = e.message
@@ -303,7 +304,7 @@ class AppModel(val graph: Graph) : ViewModel() {
         val unpaid = saved.visits[store.storeId]?.takeIf { it.paying }?.unpaid
         if (unpaid != null) {
             storeId = store.storeId
-            return settle { orders.awaitPayment(unpaid).orderId }
+            return settle { orders.awaitPayment(unpaid.orderId).orderId }
         }
         orders.enter(store)
         val menu = orders.catalog(store.storeId)

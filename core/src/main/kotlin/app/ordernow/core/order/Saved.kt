@@ -11,6 +11,10 @@ import app.ordernow.core.model.Session
 import app.ordernow.core.model.StoreSummary
 import kotlinx.serialization.Serializable
 
+/** 앱에서 보낸 결제. 답을 못 들었으면 같은 키와 카드로 다시 보내 확인한다. 그래서 두 번 나가지 않는다 */
+@Serializable
+data class Sent(val key: String, val paymentMethodId: String)
+
 /** 매장 하나에서 고르는 동안. 매장마다 따로라서 다른 매장에 갔다 와도 담은 것이 남아 있다 */
 @Serializable
 data class Visit(
@@ -23,9 +27,12 @@ data class Visit(
     val returned: Boolean = false,
     /** 앱에서 내려고 만든, 아직 돈을 내지 않은 주문 */
     val unpaid: Order? = null,
-    /** 결제를 보냈고 결과를 아직 모른다. 다시 내게 하지 않는다 */
-    val paying: Boolean = false,
+    /** 보냈는데 결과를 아직 모르는 결제 */
+    val sent: Sent? = null,
 ) {
+    /** 결과를 알 때까지 다시 내게 하지 않는다 */
+    val paying get() = sent != null || unpaid?.payment.waiting
+
     val canPayByPhone get() = session.capabilities.appPayment && (atStore || session.capabilities.preorder)
 
     /** 인계에 딸려 온 장바구니. 가진 것보다 앞의 것이면 그대로 둔다 */
@@ -80,8 +87,8 @@ data class Saved(
         if (!order.paid) {
             if (visit == null || unpaid == null) return next
             // 결제를 보내기 전의 모습 그대로면 아직 결과가 아니다
-            val unanswered = visit.paying && order.payment == unpaid.payment
-            return next.withVisit(order.storeId) { it.copy(unpaid = order.takeIf { o -> !o.done }, paying = !order.done && (unanswered || order.payment.waiting)) }
+            val unanswered = !order.done && (order.payment == unpaid.payment || order.payment.waiting)
+            return next.withVisit(order.storeId) { it.copy(unpaid = order.takeIf { o -> !o.done }, sent = it.sent.takeIf { unanswered }) }
         }
         // 돈이 나간 순간 장바구니를 비운다. 번호가 늦어도 다시 결제할 것이 남지 않는다
         val spent = if (mineOnKiosk || unpaid != null) next.copy(visits = visits - order.storeId) else next
@@ -92,7 +99,7 @@ data class Saved(
     /** 다 끝난 주문을 지운다 */
     fun without(orderId: String) = close(orderId).copy(
         orders = orders.filter { it.orderId != orderId },
-        visits = visits.mapValues { (_, v) -> if (v.unpaid?.orderId == orderId) v.copy(unpaid = null, paying = false) else v },
+        visits = visits.mapValues { (_, v) -> if (v.unpaid?.orderId == orderId) v.copy(unpaid = null, sent = null) else v },
     )
 
     fun withHandoff(fresh: Handoff): Saved {

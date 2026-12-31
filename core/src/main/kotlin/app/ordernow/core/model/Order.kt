@@ -39,6 +39,7 @@ data class Session(
     val cartRevision: Int,
     val catalogVersion: Int,
     val capabilities: Capabilities,
+    val expiresAt: String? = null,
 )
 
 @Serializable
@@ -109,6 +110,7 @@ data class Order(
     val payment: Payment? = null,
     val ticket: Ticket? = null,
     val recallCount: Int = 0,
+    val createdAt: String? = null,
     val paidAt: String? = null,
     val readyAt: String? = null,
 ) {

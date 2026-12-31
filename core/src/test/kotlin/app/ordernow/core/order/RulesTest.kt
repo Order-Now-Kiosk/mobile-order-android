@@ -93,7 +93,7 @@ class SavedTest {
     private val session = Session("ses_1", "coffee", "crt_1", 3, 1, Capabilities(appPayment = true))
     private val shopping = Saved(store = store(), visits = mapOf("coffee" to Visit(store(), session, cart())))
     private val pending = order(status = OrderStatus.PAYMENT_PENDING, number = null, payment = PaymentStatus.PROCESSING)
-    private val paying = shopping.withVisit("coffee") { it.copy(unpaid = pending, paying = true) }
+    private val paying = shopping.withVisit("coffee") { it.copy(unpaid = pending, sent = Sent("key_1", "card")) }
 
     @Test
     fun `결제가 끝난 순간 장바구니를 비운다`() {
@@ -138,14 +138,14 @@ class SavedTest {
     fun `결제를 보내기 전에 물은 답은 결제 중을 풀지 못한다`() {
         val failed = pending.copy(payment = pending.payment!!.copy(status = PaymentStatus.FAILED))
         for (before in listOf(pending.copy(payment = null), failed)) {
-            val sent = shopping.withVisit("coffee") { it.copy(unpaid = before, paying = true) }
+            val sent = shopping.withVisit("coffee") { it.copy(unpaid = before, sent = Sent("key_1", "card")) }
             assertEquals(sent, sent.withOrder(before))
         }
     }
 
     @Test
     fun `낸 주문의 옛 답은 버린다`() {
-        val now = shopping.withVisit("coffee") { it.copy(unpaid = pending.copy(revision = 3), paying = true) }
+        val now = shopping.withVisit("coffee") { it.copy(unpaid = pending.copy(revision = 3), sent = Sent("key_1", "card")) }
         assertEquals(now, now.withOrder(pending.copy(payment = null)))
     }
 

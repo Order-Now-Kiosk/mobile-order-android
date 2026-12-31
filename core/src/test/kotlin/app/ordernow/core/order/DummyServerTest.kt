@@ -172,7 +172,7 @@ class DummyServerTest {
         paying.cancel()
         open()
         assertTrue(visit.paying)
-        orders.awaitPayment(checkNotNull(visit.unpaid))
+        orders.awaitPayment(checkNotNull(visit.unpaid).orderId)
         assertTrue(orders.saved.value.visits.isEmpty())
         assertEquals(1, orders.saved.value.making.size)
     }
@@ -344,6 +344,34 @@ class DummyServerTest {
         assertEquals(3, order.lines.first { it.itemId == first.itemId }.quantity)
         assertEquals(before.totalWon + 2 * first.lineAmountWon, order.totalWon)
         assertEquals(Fulfillment.TAKEOUT, order.fulfillment)
+    }
+
+    @Test
+    fun `QR코드 화면을 떠난 사이에 키오스크가 낸 장바구니는 되살리지 않는다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        kiosk.say("scan ${orders.handoffCode("coffee").qrText}")
+        kiosk.say("pay")
+        assertEquals("ALREADY_PAID", codeOf { orders.setFulfillment("coffee", Fulfillment.DINE_IN) })
+        assertTrue(orders.saved.value.visits.isEmpty())
+        assertEquals(PaymentStatus.SUCCEEDED, orders.saved.value.making.single().payment?.status)
+        orders.add("coffee", listOf(AME))
+        assertEquals(1, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `키오스크가 낸 뒤에 매장에 다시 들어가면 빈 장바구니이고 그 번호가 보인다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        kiosk.say("scan ${orders.handoffCode("coffee").qrText}")
+        kiosk.say("pay")
+        enter()
+        assertTrue(visit.cart.lines.isEmpty())
+        assertEquals(PaymentStatus.SUCCEEDED, orders.saved.value.making.single().payment?.status)
     }
 
     @Test

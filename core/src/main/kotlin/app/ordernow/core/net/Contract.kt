@@ -67,8 +67,8 @@ class CartCommand(val op: String, val fields: JsonObjectBuilder.() -> Unit = {})
 class Contract(private val client: ApiClient) {
     private suspend inline fun <reified T> get(path: String): T = json.decodeFromJsonElement(body(client.send("GET", path)))
 
-    private suspend inline fun <reified T> post(path: String, noinline fields: JsonObjectBuilder.() -> Unit): T =
-        json.decodeFromJsonElement(body(client.send("POST", path, buildJsonObject(fields))))
+    private suspend inline fun <reified T> post(path: String, key: String = newId("key"), noinline fields: JsonObjectBuilder.() -> Unit): T =
+        json.decodeFromJsonElement(body(client.send("POST", path, buildJsonObject(fields), key)))
 
     private fun body(e: JsonElement?) = e ?: throw ApiException("INTERNAL")
 
@@ -146,10 +146,10 @@ class Contract(private val client: ApiClient) {
         put("fulfillment", fulfillment.name)
     }
 
-    suspend fun startAppPayment(order: Order, paymentMethodId: String?): Payment = post("/v1/orders/${order.orderId}/payments") {
+    suspend fun startAppPayment(order: Order, paymentMethodId: String, key: String): Payment = post("/v1/orders/${order.orderId}/payments", key) {
         put("method", "APP_CARD")
         put("expectedAmountWon", order.totalWon)
-        paymentMethodId?.let { put("paymentMethodId", it) }
+        put("paymentMethodId", paymentMethodId)
     }
 
     suspend fun cancelUnpaidOrder(orderId: String): Order = post("/v1/orders/$orderId/cancel") { put("reason", "CART_CHANGED") }
