@@ -125,6 +125,31 @@ class SavedTest {
     }
 
     @Test
+    fun `받아 간 번호는 늦게 온 소식으로 되살아나지 않는다`() {
+        val ready = order(status = OrderStatus.READY, revision = 5)
+        val picked = Saved().withOrder(ready).withOrder(order(status = OrderStatus.PICKED_UP, revision = 6))
+        assertEquals(picked, picked.withOrder(ready))
+        val seen = Saved().withOrder(order(status = OrderStatus.CANCELLED, revision = 6)).without("ord_1")
+        assertTrue(seen.orders.isEmpty())
+        assertEquals(seen, seen.withOrder(ready))
+    }
+
+    @Test
+    fun `결제를 보내기 전에 물은 답은 결제 중을 풀지 못한다`() {
+        val failed = pending.copy(payment = pending.payment!!.copy(status = PaymentStatus.FAILED))
+        for (before in listOf(pending.copy(payment = null), failed)) {
+            val sent = shopping.withVisit("coffee") { it.copy(unpaid = before, paying = true) }
+            assertEquals(sent, sent.withOrder(before))
+        }
+    }
+
+    @Test
+    fun `낸 주문의 옛 답은 버린다`() {
+        val now = shopping.withVisit("coffee") { it.copy(unpaid = pending.copy(revision = 3), paying = true) }
+        assertEquals(now, now.withOrder(pending.copy(payment = null)))
+    }
+
+    @Test
     fun `받아 가면 그 번호만 빠지고 취소된 것은 남는다`() {
         val two = Saved().withOrder(order("ord_1")).withOrder(order("ord_2", number = 129))
         assertEquals(listOf("ord_2"), two.withOrder(order("ord_1", OrderStatus.PICKED_UP, revision = 9)).orders.map { it.orderId })
@@ -140,6 +165,24 @@ class SavedTest {
         assertEquals(9, visit.cart.revision)
         assertTrue(visit.returned)
         assertNull(back.liveHandoff)
+    }
+
+    @Test
+    fun `끝난 인계는 늦은 소식으로 되살아나지 않는다`() {
+        val claimed = shopping.withHandoff(handoff(HandoffStatus.CLAIMED))
+        assertEquals(claimed, claimed.withHandoff(handoff(HandoffStatus.PENDING)))
+        val back = claimed.withHandoff(handoff(HandoffStatus.RELEASED))
+        assertEquals(back, back.withHandoff(handoff(HandoffStatus.CLAIMED)))
+        val told = back.withoutHandoff()
+        assertNull(told.handoff)
+        assertEquals(told, told.withHandoff(handoff(HandoffStatus.CLAIMED)))
+        assertEquals("hnd_2", told.withHandoff(handoff(HandoffStatus.PENDING, id = "hnd_2")).liveHandoff?.handoffId)
+    }
+
+    @Test
+    fun `장바구니는 앞의 버전으로 돌아가지 않는다`() {
+        val now = shopping.withVisit("coffee") { it.copy(cart = cart(9)) }
+        assertEquals(9, now.withHandoff(handoff(HandoffStatus.RELEASED, cart = cart(7))).visits.getValue("coffee").cart.revision)
     }
 
     @Test

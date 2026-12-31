@@ -62,7 +62,7 @@ class BridgeTest {
         runCurrent()
         bridge.lost()
         assertTrue(result.await().exceptionOrNull() is IOException)
-        assertEquals(listOf("closed"), log)
+        assertEquals(listOf("closed null"), log)
     }
 
     @Test
@@ -82,6 +82,14 @@ class BridgeTest {
     }
 
     @Test
+    fun `서버가 닫은 까닭의 번호를 전한다`() {
+        val log = mutableListOf<String>()
+        bridge.open("/v1/me/events", listOf("ordernow.v1"), listener(log))
+        bridge.receive("""{"ordernow":1,"id":"${posted.single().text("id")}","kind":"closed","code":4401,"reason":"UNAUTHENTICATED"}""")
+        assertEquals(listOf("closed 4401"), log)
+    }
+
+    @Test
     fun `모르는 글은 버린다`() {
         listOf("글", "[]", """{"kind":"response"}""", """{"ordernow":1,"kind":"ready","version":"1.0.0"}""").forEach(bridge::receive)
     }
@@ -89,7 +97,7 @@ class BridgeTest {
     private fun listener(log: MutableList<String>) = object : SocketListener {
         override fun opened() { log += "opened" }
         override fun message(text: String) { log += text }
-        override fun closed() { log += "closed" }
+        override fun closed(code: Int?) { log += "closed $code" }
     }
 
     private fun guide(response: MockResponse): Guide? = MockWebServer().use { server ->

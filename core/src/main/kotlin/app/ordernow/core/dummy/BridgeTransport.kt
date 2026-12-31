@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -85,7 +86,7 @@ class BridgeTransport(page: (BridgeTransport) -> BridgePage) : Transport {
             "response" -> waiting[id]?.complete(Response(m.getValue("status").jsonPrimitive.int, m["body"].takeIf { it !is JsonNull }))
             "opened" -> sockets[id]?.opened()
             "message" -> sockets[id]?.message(m.text("data"))
-            "closed", "close" -> sockets.remove(id)?.closed()
+            "closed", "close" -> sockets.remove(id)?.closed(m["code"]?.jsonPrimitive?.intOrNull)
         }
     }
 
@@ -93,7 +94,7 @@ class BridgeTransport(page: (BridgeTransport) -> BridgePage) : Transport {
     fun lost() {
         val problem = IOException("더미 화면이 닫혔다")
         waiting.values.forEach { it.completeExceptionally(problem) }
-        sockets.keys.forEach { sockets.remove(it)?.closed() }
+        sockets.keys.forEach { sockets.remove(it)?.closed(null) }
     }
 
     private fun post(kind: String, id: String, more: JsonObjectBuilder.() -> Unit) = page.post(

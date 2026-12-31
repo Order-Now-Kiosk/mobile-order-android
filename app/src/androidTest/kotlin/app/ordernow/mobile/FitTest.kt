@@ -28,6 +28,7 @@ import app.ordernow.core.order.kinds
 import app.ordernow.core.order.popular
 import app.ordernow.mobile.ui.App
 import app.ordernow.mobile.ui.AppModel
+import app.ordernow.mobile.ui.CardFlow
 import app.ordernow.mobile.ui.Screen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -88,9 +89,7 @@ class FitTest {
         check("먹고 가기")
         go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
         check("결제 방법")
-        go(Screen.CARD) { m.payByPhone() }
-        check("휴대폰 번호")
-        go(Screen.PAY) { m.back() }
+        cards()
         go(Screen.HANDOFF) { m.startTouch(HandoffWay.QR) }
         until { m.touch?.code != null }
         check("QR코드")
@@ -102,6 +101,30 @@ class FitTest {
         until { m.receipt != null }
         check("번호와 영수증")
         assertEquals("", problems.joinToString("\n"))
+    }
+
+    /** 처음 깐 앱이면 휴대폰 번호부터, 카드가 있으면 고르는 화면부터 나온다 */
+    private fun cards() {
+        val flow = m.cardFlow
+        go(Screen.CARD) { m.openCards() }
+        if (flow.step == CardFlow.Step.PHONE) {
+            check("휴대폰 번호")
+            rule.runOnUiThread { flow.sendCode("01012345678") }
+            until { flow.step == CardFlow.Step.CODE }
+            check("문자로 온 숫자")
+            rule.runOnUiThread { flow.checkCode(flow.practiceCode!!) }
+            until { flow.step != CardFlow.Step.CODE && !m.working }
+        }
+        if (flow.step == CardFlow.Step.REGISTER) {
+            check("카드 등록")
+            runBlocking { graph.api.startCardRegistration() }
+            until { runBlocking { graph.api.listCards()!!.isNotEmpty() } }
+            go(Screen.CARD) { m.openCards() }
+        }
+        check("카드 고르기")
+        go(Screen.SURE) { flow.pick(flow.cards.first()) }
+        check("지금 낼까요")
+        go(Screen.PAY) { m.back() }
     }
 
     private fun until(ms: Long = 20_000, done: () -> Boolean) = rule.waitUntil(ms, done)

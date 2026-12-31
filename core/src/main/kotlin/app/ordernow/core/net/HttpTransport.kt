@@ -40,8 +40,8 @@ class HttpTransport(private val base: String, private val client: OkHttpClient) 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.closed()
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) = listener.closed()
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.closed(code)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) = listener.closed(response?.code)
         })
         return object : Socket {
             override fun send(text: String) {

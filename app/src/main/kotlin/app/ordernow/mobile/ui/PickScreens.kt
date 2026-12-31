@@ -64,7 +64,6 @@ import app.ordernow.core.menu.title
 import app.ordernow.core.menu.unitWon
 import app.ordernow.core.menu.visibleGroups
 import app.ordernow.core.model.Catalog
-import app.ordernow.core.model.Item
 import app.ordernow.core.model.Option
 import app.ordernow.core.model.OptionGroup
 import app.ordernow.core.model.Order

@@ -74,7 +74,7 @@ class ApiClient(
 }
 
 /** 모르는 code 는 4xx 면 INVALID_REQUEST, 5xx 면 INTERNAL 처럼 다룬다 */
-private fun errorOf(response: Response): ApiException {
+internal fun errorOf(response: Response): ApiException {
     val error = try {
         response.body?.let { json.decodeFromJsonElement<ApiError>(it) }
     } catch (e: SerializationException) {

@@ -67,6 +67,7 @@ fun HandoffScreen(m: AppModel) {
     var nfcOn by remember { mutableStateOf(nfc?.isEnabled == true) }
     LifecycleResumeEffect(Unit) {
         nfcOn = nfc?.isEnabled == true
+        m.touchSeen()
         onPauseOrDispose {}
     }
     val tapping = touch.way == HandoffWay.NFC

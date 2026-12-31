@@ -6,6 +6,8 @@ import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
@@ -25,12 +27,15 @@ sealed interface Live {
 private val BACKOFF_MS = listOf(1_000L, 2_000L, 5_000L)
 private const val PING_MS = 25_000L
 
+/** 서버가 토큰을 안 받았다. 앞은 붙어 있다가, 뒤는 붙기도 전에 */
+private val REFUSED = setOf(4401, 401)
+
 /** 내 주문과 인계의 실시간 이벤트. 끊기면 1·2·5·10초 뒤, 이후 10초마다 다시 붙는다 */
 class EventStream(private val api: ApiClient) {
     private sealed interface Heard {
         data object Opened : Heard
         data class Text(val text: String) : Heard
-        data object Closed : Heard
+        data class Closed(val code: Int?) : Heard
     }
 
     fun watch(storeId: String): Flow<Live> = channelFlow {
@@ -44,6 +49,7 @@ class EventStream(private val api: ApiClient) {
     /** 한 번 붙어서 끊길 때까지 듣는다. 붙은 적이 있으면 true */
     private suspend fun ProducerScope<Live>.listen(storeId: String): Boolean {
         val inbox = Channel<Heard>(Channel.UNLIMITED)
+        val logins = api.tokens.logins.value
         var sent: String
         val socket = try {
             sent = api.tokens.access()
@@ -54,14 +60,18 @@ class EventStream(private val api: ApiClient) {
                 override fun message(text: String) {
                     inbox.trySend(Heard.Text(text))
                 }
-                override fun closed() {
-                    inbox.trySend(Heard.Closed)
+                override fun closed(code: Int?) {
+                    inbox.trySend(Heard.Closed(code))
                 }
             })
         } catch (e: IOException) {
             return false
         } catch (e: ApiException) {
             return false
+        }
+        val login = launch {
+            api.tokens.logins.first { it != logins }
+            inbox.send(Heard.Closed(null))
         }
         var opened = false
         var waitingPong = false
@@ -76,7 +86,11 @@ class EventStream(private val api: ApiClient) {
                         waitingPong = false
                         parse(heard.text)?.let { send(it) }
                     }
-                    Heard.Closed -> return opened
+                    is Heard.Closed -> {
+                        // 같은 토큰으로 다시 붙으면 또 거절된다
+                        if (heard.code in REFUSED) api.tokens.access(rejected = sent)
+                        return opened
+                    }
                     null -> {
                         if (waitingPong || !opened) return opened
                         waitingPong = true
@@ -96,6 +110,7 @@ class EventStream(private val api: ApiClient) {
         } catch (e: ApiException) {
             return opened
         } finally {
+            login.cancel()
             socket.close()
             if (opened) trySend(Live.Lost)
         }

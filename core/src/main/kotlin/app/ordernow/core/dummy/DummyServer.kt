@@ -1,7 +1,9 @@
 package app.ordernow.core.dummy
 
+import app.ordernow.core.net.ApiException
 import app.ordernow.core.net.Request
 import app.ordernow.core.net.Transport
+import app.ordernow.core.net.errorOf
 import app.ordernow.core.nfc.Transceiver
 import app.ordernow.core.nfc.accepted
 import java.io.IOException
@@ -15,10 +17,14 @@ class DummyServer(private val transport: Transport, private val guide: Guide) {
     /** 문자가 진짜로 가지 않으므로 화면에 적어 줄 번호 */
     val smsCode get() = guide.demo.smsCode
 
-    /** 키오스크가 이 QR코드를 읽은 것으로 한다 */
+    /** 키오스크가 이 QR코드를 읽은 것으로 한다. 60초가 지난 것이면 HANDOFF_EXPIRED 다 */
     suspend fun claimed(code: String) {
-        val response = transport.send(Request("POST", "/__dummy/handoffs/claimed", body = buildJsonObject { put("code", code) }))
-        if (response.status !in 200..299) throw IOException("더미가 받지 않았다 (${response.status})")
+        val response = try {
+            transport.send(Request("POST", "/__dummy/handoffs/claimed", body = buildJsonObject { put("code", code) }))
+        } catch (e: IOException) {
+            throw ApiException.offline()
+        }
+        if (response.status !in 200..299) throw errorOf(response)
     }
 
     /** 휴대폰을 댄 김에 QR코드의 글을 키오스크에 밀어 넣는다. 키오스크가 받으면 true */

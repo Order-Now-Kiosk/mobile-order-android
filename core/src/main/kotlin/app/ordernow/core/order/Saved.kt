@@ -5,6 +5,7 @@ import app.ordernow.core.model.Handoff
 import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.model.Payment
 import app.ordernow.core.model.PaymentStatus
 import app.ordernow.core.model.Session
 import app.ordernow.core.model.StoreSummary
@@ -26,7 +27,12 @@ data class Visit(
     val paying: Boolean = false,
 ) {
     val canPayByPhone get() = session.capabilities.appPayment && (atStore || session.capabilities.preorder)
+
+    /** 늦게 온 앞의 답이면 그대로 둔다 */
+    fun withCart(fresh: Cart) = if (fresh.cartId != cart.cartId || fresh.revision < cart.revision) this else copy(cart = fresh)
 }
+
+private const val CLOSED_KEPT = 20
 
 /** 앱을 껐다 켜도 남는 것. 위치와 품절은 넣지 않는다 */
 @Serializable
@@ -39,6 +45,8 @@ data class Saved(
     val handoff: Handoff? = null,
     /** 넘긴 메뉴로 키오스크가 만든 주문 */
     val handoffOrder: Order? = null,
+    /** 끝나서 지운 주문과 인계의 번호. 늦게 온 앞의 소식이 되살리지 못하게 한다 */
+    val closed: List<String> = emptyList(),
     /** 0 보통, 1 크게, 2 아주 크게. 처음은 크게다 */
     val textSize: Int = 1,
     /** 손님이 직접 골랐을 때만 키오스크에도 크기를 넘긴다 */
@@ -59,35 +67,56 @@ data class Saved(
         return copy(visits = visits + (storeId to change(visit)))
     }
 
+    private fun close(id: String) = copy(closed = (closed - id + id).takeLast(CLOSED_KEPT))
+
     /** 서버에서 새로 읽은 주문을 넣는다. 가진 것보다 옛것이면 버린다 */
     fun withOrder(order: Order): Saved {
-        val known = orders.find { it.orderId == order.orderId } ?: handoffOrder?.takeIf { it.orderId == order.orderId }
-        if (known != null && order.revision < known.revision) return this
+        val visit = visits[order.storeId]
+        val unpaid = visit?.unpaid?.takeIf { it.orderId == order.orderId }
+        val known = orders.find { it.orderId == order.orderId } ?: handoffOrder?.takeIf { it.orderId == order.orderId } ?: unpaid
+        if (order.orderId in closed || known != null && order.revision < known.revision) return this
         val mineOnKiosk = handoff?.currentOrderId == order.orderId
         val next = if (mineOnKiosk) copy(handoffOrder = order) else this
-        val visit = visits[order.storeId]
         if (!order.paid) {
-            if (visit?.unpaid?.orderId != order.orderId) return next
-            val waiting = order.payment?.status == PaymentStatus.PROCESSING || order.payment?.status == PaymentStatus.UNKNOWN
-            return next.withVisit(order.storeId) { it.copy(unpaid = order.takeIf { o -> !o.done }, paying = waiting) }
+            if (visit == null || unpaid == null) return next
+            // 결제를 보내기 전의 모습 그대로면 아직 결과가 아니다
+            val unanswered = visit.paying && order.payment == unpaid.payment
+            return next.withVisit(order.storeId) { it.copy(unpaid = order.takeIf { o -> !o.done }, paying = !order.done && (unanswered || order.payment.waiting)) }
         }
         // 돈이 나간 순간 장바구니를 비운다. 번호가 늦어도 다시 결제할 것이 남지 않는다
-        val spent = mineOnKiosk || visit?.unpaid?.orderId == order.orderId
-        val rest = orders.filter { it.orderId != order.orderId }
-        return next.copy(
-            visits = if (spent) visits - order.storeId else visits,
-            orders = if (order.status == OrderStatus.PICKED_UP) rest else (rest + order).sortedBy { it.paidAt },
-        )
+        val spent = if (mineOnKiosk || unpaid != null) next.copy(visits = visits - order.storeId) else next
+        return if (order.status == OrderStatus.PICKED_UP) spent.without(order.orderId)
+        else spent.copy(orders = (orders.filter { it.orderId != order.orderId } + order).sortedBy { it.paidAt })
     }
 
+    /** 다 끝난 주문을 지운다 */
+    fun without(orderId: String) = close(orderId).copy(
+        orders = orders.filter { it.orderId != orderId },
+        visits = visits.mapValues { (_, v) -> if (v.unpaid?.orderId == orderId) v.copy(unpaid = null, paying = false) else v },
+    )
+
     fun withHandoff(fresh: Handoff): Saved {
-        val next = copy(handoff = fresh, handoffOrder = handoffOrder?.takeIf { it.orderId == fresh.currentOrderId })
+        val known = handoff?.takeIf { it.handoffId == fresh.handoffId }
+        if (fresh.handoffId in closed || known != null && fresh.status.step < known.status.step) return this
+        val next = (if (known == null) withoutHandoff() else this)
+            .copy(handoff = fresh, handoffOrder = handoffOrder?.takeIf { it.orderId == fresh.currentOrderId })
         return when (fresh.status) {
             HandoffStatus.COMPLETED -> next.copy(visits = visits - fresh.storeId)
-            HandoffStatus.PENDING, HandoffStatus.CLAIMED -> next.withVisit(fresh.storeId) { it.copy(cart = fresh.cart) }
+            HandoffStatus.PENDING, HandoffStatus.CLAIMED -> next.withVisit(fresh.storeId) { it.withCart(fresh.cart) }
             // 키오스크에서 고친 내용까지 돌아온다
-            HandoffStatus.RELEASED -> next.withVisit(fresh.storeId) { it.copy(cart = fresh.cart, returned = fresh.cart.fulfillment != null) }
+            HandoffStatus.RELEASED -> next.withVisit(fresh.storeId) { it.withCart(fresh.cart).copy(returned = fresh.cart.fulfillment != null) }
             HandoffStatus.DECLINED, HandoffStatus.EXPIRED, HandoffStatus.CANCELLED -> next
         }
     }
+
+    fun withoutHandoff() = (handoff?.let { close(it.handoffId) } ?: this).copy(handoff = null, handoffOrder = null)
 }
+
+private val HandoffStatus.step get() = when (this) {
+    HandoffStatus.PENDING -> 0
+    HandoffStatus.CLAIMED -> 1
+    else -> 2
+}
+
+/** 결제를 보냈는데 아직 결과가 없다 */
+val Payment?.waiting get() = this?.status == PaymentStatus.PROCESSING || this?.status == PaymentStatus.UNKNOWN

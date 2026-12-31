@@ -98,4 +98,4 @@ fun cart(revision: Int = 3, fulfillment: Fulfillment? = Fulfillment.TAKEOUT, sto
     listOf(CartLine("lin_1", "ame", "아메리카노", "아메리카노", mapOf("temp" to listOf("ice")), listOf("차갑게"), 1, 4000)), 1, 4000,
 )
 
-fun handoff(status: HandoffStatus, orderId: String? = null, cart: Cart = cart(7)) = Handoff("hnd_1", status, cart.storeId, "3번 키오스크", cart, orderId)
+fun handoff(status: HandoffStatus, orderId: String? = null, cart: Cart = cart(7), id: String = "hnd_1") = Handoff(id, status, cart.storeId, "3번 키오스크", cart, orderId)

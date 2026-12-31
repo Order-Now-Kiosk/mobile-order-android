@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 
-private const val RENEW_MS = 50_000L
+const val CODE_RENEW_MS = 50_000L
 private const val LIFE_MS = 60_000L
 private const val AGAIN_MS = 2_000L
 
@@ -36,6 +36,6 @@ fun freshCodes(fetch: suspend () -> HandoffCode): Flow<HandoffCode?> = channelFl
             delay(LIFE_MS)
             send(null)
         }
-        delay(RENEW_MS)
+        delay(CODE_RENEW_MS)
     }
 }

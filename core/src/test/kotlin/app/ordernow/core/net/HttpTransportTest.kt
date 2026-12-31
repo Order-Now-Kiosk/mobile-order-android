@@ -80,12 +80,35 @@ class HttpTransportTest {
         val socket = transport.open("/v1/me/events?storeId=coffee", listOf("ordernow.v1", "bearer.t"), object : SocketListener {
             override fun opened() { seen.put("opened") }
             override fun message(text: String) { seen.put(text) }
-            override fun closed() { seen.put("closed") }
+            override fun closed(code: Int?) { seen.put("closed $code") }
         })
         assertEquals("opened", seen.poll(5, TimeUnit.SECONDS))
         socket.send("ping")
         assertEquals("pong", seen.poll(5, TimeUnit.SECONDS))
-        assertEquals("closed", seen.poll(5, TimeUnit.SECONDS))
+        assertEquals("closed 1000", seen.poll(5, TimeUnit.SECONDS))
         assertEquals("ordernow.v1, bearer.t", server.takeRequest().headers["Sec-WebSocket-Protocol"])
+    }
+
+    @Test
+    fun `토큰을 안 받아 닫혔는지 그냥 끊겼는지 안다`() {
+        fun closedBy(answer: MockResponse): Int? {
+            val seen = LinkedBlockingQueue<List<Int?>>()
+            server.enqueue(answer)
+            transport.open("/v1/me/events", listOf("ordernow.v1"), object : SocketListener {
+                override fun opened() = Unit
+                override fun message(text: String) = Unit
+                override fun closed(code: Int?) { seen.put(listOf(code)) }
+            })
+            return checkNotNull(seen.poll(5, TimeUnit.SECONDS)).single()
+        }
+        val ending = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                webSocket.close(4401, "UNAUTHENTICATED")
+            }
+        }
+        assertEquals(4401, closedBy(MockResponse.Builder().webSocketUpgrade(ending).build()))
+        assertEquals(401, closedBy(MockResponse(code = 401)))
+        server.close()
+        assertNull(closedBy(MockResponse()))
     }
 }

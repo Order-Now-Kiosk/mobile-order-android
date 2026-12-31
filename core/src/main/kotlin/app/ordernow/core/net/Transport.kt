@@ -26,5 +26,6 @@ interface Socket {
 interface SocketListener {
     fun opened()
     fun message(text: String)
-    fun closed()
+    /** [code] 는 서버가 닫은 까닭의 번호. 연결부터 거절됐으면 HTTP 상태, 그냥 끊겼으면 null */
+    fun closed(code: Int?)
 }

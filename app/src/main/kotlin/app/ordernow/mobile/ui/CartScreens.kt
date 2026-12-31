@@ -3,7 +3,6 @@ package app.ordernow.mobile.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.drawBehind
@@ -23,17 +21,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import app.ordernow.core.menu.describe
 import app.ordernow.core.menu.left
 import app.ordernow.core.menu.oldName
 import app.ordernow.core.menu.photoLayers
 import app.ordernow.core.menu.soldKey
-import app.ordernow.core.menu.title
 import app.ordernow.core.menu.words
 import app.ordernow.core.model.CartLine
 import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
-import app.ordernow.core.model.HandoffWay
 import app.ordernow.core.model.OrderLine
 import app.ordernow.core.order.Saved
 import app.ordernow.core.order.Visit
@@ -156,7 +151,7 @@ fun SureScreen(m: AppModel, saved: Saved) {
     val menu = m.catalog
     val visit = saved.visits[m.storeId]
     // 결제가 끝나면 번호 화면으로 가기 전에 장바구니부터 비워진다
-    if (visit == null || visit.paying || menu == null) {
+    if (visit == null || m.paying || menu == null) {
         return Page {
             Middle {
                 Words("결제하고 있어요", Title, align = TextAlign.Center)

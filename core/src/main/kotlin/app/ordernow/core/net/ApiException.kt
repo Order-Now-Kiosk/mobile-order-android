@@ -22,6 +22,7 @@ private const val CUT = "연결이 잠깐 끊겼어요. 담은 메뉴는 그대�
 private val MESSAGES = mapOf(
     OFFLINE to CUT,
     "INTERNAL" to CUT,
+    "QUOTE_CHANGED" to "값이 바뀐 메뉴가 있어요. 확인해 주세요.",
     "CART_CHANGED" to "메뉴가 바뀌었어요. 다시 한 번 봐 주세요.",
     "PAYMENT_NOT_SENT" to "결제를 못 보냈어요. 돈은 나가지 않았어요.",
     "PAYMENT_DECLINED" to "이 카드로는 결제가 안 됐어요. 돈은 나가지 않았어요.",

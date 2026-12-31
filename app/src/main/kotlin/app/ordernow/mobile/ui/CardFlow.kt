@@ -17,6 +17,8 @@ const val CODE_LENGTH = 6
 class CardFlow(
     private val graph: Graph,
     private val act: (suspend () -> Unit) -> Unit,
+    /** 카드 화면을 보고 있다 */
+    private val shown: () -> Boolean,
     private val failed: (String) -> Unit,
     private val done: (paymentMethodId: String) -> Unit,
 ) {
@@ -57,6 +59,8 @@ class CardFlow(
 
     fun register(context: Context) = act {
         val started = graph.api.startCardRegistration()
+        // 그 사이에 돌아갔으면 결제사 화면을 갑자기 열지 않는다
+        if (!shown()) return@act
         wait(started.registrationId)
         step = Step.REGISTER
         started.registrationUrl?.let { graph.cardDesk.open(context, it) }

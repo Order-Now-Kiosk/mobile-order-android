@@ -135,7 +135,7 @@ class DummyServerTest {
         orders.add("coffee", listOf(AME))
         orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
         scope.launch { orders.follow() }
-        val paid = orders.pay("coffee", card)
+        val paid = orders.pay("coffee", card, visit.cart.totalWon)
         assertTrue(orders.saved.value.visits.isEmpty())
         until { s -> s.making.any { it.ticket != null } }
         assertEquals(AME.options, orders.saved.value.making.single().lines.single().options)
@@ -153,13 +153,13 @@ class DummyServerTest {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
-        val paying = scope.launch { orders.pay("coffee", card) }
+        val paying = scope.launch { orders.pay("coffee", card, visit.cart.totalWon) }
         until { it.visits["coffee"]?.paying == true }
         delay(200)
         paying.cancel()
         open()
         assertTrue(visit.paying)
-        orders.awaitPayment(checkNotNull(visit.unpaid).orderId)
+        orders.awaitPayment(checkNotNull(visit.unpaid))
         assertTrue(orders.saved.value.visits.isEmpty())
         assertEquals(1, orders.saved.value.making.size)
     }
@@ -172,11 +172,11 @@ class DummyServerTest {
         val bad = checkNotNull(api.listCards()).first { !it.isDefault }.paymentMethodId
         enter()
         orders.add("coffee", listOf(AME))
-        val problem = runCatching { orders.pay("coffee", bad) }.exceptionOrNull() as ApiException
+        val problem = runCatching { orders.pay("coffee", bad, visit.cart.totalWon) }.exceptionOrNull() as ApiException
         assertEquals("이 카드로는 결제가 안 됐어요. 돈은 나가지 않았어요.", problem.message)
         assertEquals(1, visit.cart.itemCount)
         assertFalse(visit.paying)
-        orders.pay("coffee", good)
+        orders.pay("coffee", good, visit.cart.totalWon)
         assertEquals(1, orders.saved.value.making.size)
     }
 
@@ -188,10 +188,10 @@ class DummyServerTest {
         val bad = checkNotNull(api.listCards()).first { !it.isDefault }.paymentMethodId
         enter()
         orders.add("coffee", listOf(AME))
-        assertTrue(runCatching { orders.pay("coffee", bad) }.isFailure)
+        assertTrue(runCatching { orders.pay("coffee", bad, visit.cart.totalWon) }.isFailure)
         orders.setQuantity("coffee", visit.cart.lines.single(), +1)
         assertNull(visit.unpaid)
-        assertEquals(8000, orders.pay("coffee", good).totalWon)
+        assertEquals(8000, orders.pay("coffee", good, visit.cart.totalWon).totalWon)
     }
 
     @Test
@@ -307,7 +307,7 @@ class DummyServerTest {
         enter()
         orders.add("coffee", listOf(AME))
         control("PUT", "control", buildJsonObject { put("pickupMs", 60_000) })
-        orders.pay("coffee", card)
+        orders.pay("coffee", card, visit.cart.totalWon)
         delay(1_500)
         open()
         orders.sync()
@@ -344,7 +344,7 @@ class DummyServerTest {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
-        orders.pay("coffee", card)
+        orders.pay("coffee", card, visit.cart.totalWon)
         assertTrue(orders.saved.value.visits.isEmpty())
         assertEquals("coffee", orders.catalog("coffee").storeId)
         orders.add("coffee", listOf(AME))

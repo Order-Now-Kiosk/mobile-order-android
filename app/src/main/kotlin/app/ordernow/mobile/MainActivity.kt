@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             TICKET -> model.openOrder(intent.getStringExtra(ORDER))
             NfcAdapter.ACTION_NDEF_DISCOVERED -> model.arrive(address.toString())
             Intent.ACTION_VIEW -> if (address?.path.orEmpty().startsWith("/cards/")) model.resume() else model.arrive(address.toString())
-            else -> model.start()
+            else -> model.start(icon = true)
         }
     }
 

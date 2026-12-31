@@ -20,13 +20,14 @@ import org.junit.Test
 class EventStreamTest {
     private var tokenNo = 0
     private val transport = FakeTransport { ok(token(5 * 60_000)) }
+    private lateinit var api: ApiClient
     private val heard = mutableListOf<Live>()
 
     private fun token(lifeMs: Long) = """{"accessToken":"t${tokenNo++}","expiresAt":"${Instant.ofEpochMilli(lifeMs)}","refreshToken":"r"}"""
 
     private fun TestScope.start() {
         val vault = MemoryVault(json.decodeFromString<Tokens>(token(5 * 60_000)))
-        val api = ApiClient({ transport }, vault, "1.0.0", "ins_1", now = { currentTime })
+        api = ApiClient({ transport }, vault, "1.0.0", "ins_1", now = { currentTime })
         backgroundScope.launch { EventStream(api).watch("coffee").collect { heard += it } }
         runCurrent()
     }
@@ -52,14 +53,14 @@ class EventStreamTest {
         start()
         for (wait in listOf(1_000L, 2_000L, 5_000L, 10_000L, 10_000L)) {
             val before = transport.sockets.size
-            socket.listener.closed()
+            socket.listener.closed(null)
             advanceTimeBy(wait)
             assertEquals(before, transport.sockets.size)
             runCurrent()
             assertEquals(before + 1, transport.sockets.size)
         }
         socket.listener.opened()
-        socket.listener.closed()
+        socket.listener.closed(null)
         runCurrent()
         assertEquals(listOf(Live.Connected, Live.Lost), heard)
         val before = transport.sockets.size
@@ -80,6 +81,30 @@ class EventStreamTest {
         advanceTimeBy(25_001)
         assertTrue(first.closed)
         assertEquals(Live.Lost, heard.last())
+    }
+
+    @Test
+    fun `서버가 안 받은 토큰으로는 다시 붙지 않는다`() = runTest {
+        start()
+        for ((n, code) in listOf(4401, 401).withIndex()) {
+            assertEquals("bearer.t$n", socket.protocols[1])
+            socket.listener.closed(code)
+            advanceTimeBy(2_001)
+        }
+        assertEquals("bearer.t2", socket.protocols[1])
+        assertEquals(3, transport.sockets.size)
+    }
+
+    @Test
+    fun `로그인하면 앞의 사람으로 듣던 것을 끊고 다시 붙는다`() = runTest {
+        start()
+        socket.listener.opened()
+        runCurrent()
+        api.tokens.replace(json.decodeFromString(token(5 * 60_000)))
+        advanceTimeBy(1_001)
+        assertTrue(transport.sockets.first().closed)
+        assertEquals("bearer.t1", socket.protocols[1])
+        assertEquals(2, transport.sockets.size)
     }
 
     @Test
