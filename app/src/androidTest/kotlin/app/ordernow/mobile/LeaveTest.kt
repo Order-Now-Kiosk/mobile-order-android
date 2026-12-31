@@ -10,7 +10,9 @@ import app.ordernow.core.model.HandoffWay
 import app.ordernow.core.order.popular
 import app.ordernow.mobile.ui.AppModel
 import app.ordernow.mobile.ui.Screen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +22,13 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+/** 카드가 하나는 있게 한다 */
+fun registerCard(graph: Graph) = runBlocking {
+    if (graph.api.listCards() == null) graph.api.finishPhoneLogin(graph.api.startPhoneLogin("01012345678"), graph.connector.dummy!!.smsCode!!)
+    if (graph.api.listCards()!!.isEmpty()) graph.api.startCardRegistration()
+    withTimeout(20_000) { while (graph.api.listCards()!!.isEmpty()) delay(200) }
+}
 
 /** 답을 기다리는 동안 손님이 다른 것을 눌렀을 때. 한 [main] 안의 일은 답이 오기 전에 모두 일어난다 */
 @RunWith(AndroidJUnit4::class)
@@ -98,11 +107,7 @@ class LeaveTest {
 
     @Test
     fun 결제를_누르면_결과를_알_때까지_그_화면이다() {
-        runBlocking {
-            if (graph.api.listCards() == null) graph.api.finishPhoneLogin(graph.api.startPhoneLogin("01012345678"), graph.connector.dummy!!.smsCode!!)
-            if (graph.api.listCards()!!.isEmpty()) graph.api.startCardRegistration()
-        }
-        wait { runBlocking { graph.api.listCards()!!.isNotEmpty() } }
+        registerCard(graph)
         fill()
         main { m.payByPhone() }
         until { m.screen == Screen.SURE && !m.working }

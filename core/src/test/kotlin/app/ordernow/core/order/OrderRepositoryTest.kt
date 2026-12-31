@@ -59,6 +59,7 @@ class OrderRepositoryTest {
         "POST /v1/auth/guest" to { ok("""{"accessToken":"t","expiresAt":"2099-01-01T00:00:00Z","refreshToken":"r"}""") },
         STOCK to { ok("""{"stock":[]}""") },
         CART to { ok(json.encodeToString(cart())) },
+        SESSION to { ok(json.encodeToString(session)) },
     )
     private val transport = FakeTransport { answers.getValue(it.name)() }
     private val client = ApiClient({ transport }, MemoryVault(), "1.0.0", "ins_1")
@@ -179,7 +180,6 @@ class OrderRepositoryTest {
         assertTrue(now.atStore)
         assertEquals("crt_2", now.cart.cartId)
         assertEquals(1, now.cart.lines.size)
-        assertEquals(1, asked(SESSION))
     }
 
     @Test

@@ -97,15 +97,20 @@ class OrderRepository(
         try {
             turn.withLock {
                 val known = state.value.visits[store.storeId]
-                val moved = store.distanceM != null && known != null && known.atStore != store.atStore
+                val atStore = if (known == null || store.distanceM != null) store.atStore else known.atStore
                 when {
-                    known == null -> open(here, store.atStore).also(::put)
+                    known == null || known.cart.lines.isEmpty() -> put(open(here, atStore))
                     // 밖에서 고르기 시작해 매장에 왔다. 서버에도 매장 안이라고 새로 알린다
-                    moved -> {
+                    known.atStore != atStore -> {
                         dropUnpaid(store.storeId)
-                        reopen(known.copy(atStore = store.atStore))
+                        reopen(known.copy(atStore = atStore))
                     }
-                    else -> reload(known)
+                    else -> {
+                        reload(known)
+                        // 세션에는 시작할 때의 매장 설정만 있다. 담은 것은 두고, 지금 되는 방법만 새로 읽는다
+                        val now = api.startSession(store.storeId, null, atStore).capabilities
+                        update { it.withVisit(store.storeId) { v -> v.copy(session = v.session.copy(capabilities = now)) } }
+                    }
                 }
             }
             refreshStock(store.storeId)

@@ -140,7 +140,10 @@ fun PayScreen(m: AppModel, saved: Saved) {
         Back { m.go(Screen.WHERE) }
         Heading("어떻게 결제할까요?", above = menu.label)
         Tell(m)
-        if (way == null) Say("이 휴대폰으로는 메뉴를 넘길 수 없어요. 매장에서 내시려면 직원에게 말씀해 주세요.")
+        if (way == null) {
+            val why = if (visit.session.capabilities.handoffWays.isEmpty()) "지금은 휴대폰에서 메뉴를 넘길 수 없어요." else "이 휴대폰으로는 메뉴를 넘길 수 없어요."
+            Say("$why 매장에서 내시려면 직원에게 말씀해 주세요.")
+        }
         CartSummary(menu, visit)
     }
 }

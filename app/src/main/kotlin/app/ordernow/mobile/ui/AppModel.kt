@@ -481,6 +481,8 @@ class AppModel(val graph: Graph) : ViewModel() {
             openTicket(orderId)
         } catch (e: ApiException) {
             declined = e.code == "PAYMENT_DECLINED"
+            paying = false
+            if (e.code == "STORE_CLOSED") return problem(e)
             val to = if (e.code in CART_PROBLEMS) Screen.CART else Screen.PAY
             val store = visit?.store
             // 앱을 껐다 켜서 결제만 확인했으면 메뉴판이 아직 없다

@@ -28,7 +28,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -348,6 +353,88 @@ class DummyServerTest {
         assertTrue(orders.saved.value.visits.isEmpty())
         assertEquals("coffee", orders.catalog("coffee").storeId)
         orders.add("coffee", listOf(AME))
+        assertEquals(1, visit.cart.itemCount)
+    }
+
+    private suspend fun codeOf(block: suspend () -> Unit) = (runCatching { block() }.exceptionOrNull() as ApiException).code
+
+    /** 매니저가 편집기에서 한 메뉴를 한 번에 하나만 팔게 고친다 */
+    private suspend fun sellOneAtATime(itemId: String) {
+        val client = ApiClient({ connector.connect() }, MemoryVault(), "1.0.0", newId("ins"))
+        Contract(client).run { finishPhoneLogin(startPhoneLogin("01000000000"), checkNotNull(connector.dummy?.smsCode)) }
+        val draft = checkNotNull(client.send("GET", "/v1/stores/coffee/catalog-draft")).jsonObject
+        val saved = draft.getValue("items").jsonArray.map { it.jsonObject }.first { it.getValue("value").jsonObject["itemId"]?.jsonPrimitive?.content == itemId }
+        val headers = mapOf(
+            "authorization" to "Bearer ${client.tokens.access()}", "x-client" to "manager/1.0.0",
+            "idempotency-key" to newId("key"), "if-match" to saved.getValue("revision").toString(),
+        )
+        val item = JsonObject(saved.getValue("value").jsonObject + ("maxQuantity" to JsonPrimitive(1)))
+        val answer = connector.connect().send(Request("PUT", "/v1/stores/coffee/items/$itemId", headers, item))
+        assertEquals("${answer.body}", 200, answer.status)
+        client.send("POST", "/v1/stores/coffee/catalog/publish", buildJsonObject { put("expectedCatalogVersion", draft.getValue("publishedVersion")) })
+    }
+
+    @Test
+    fun `한 번에 하나만 파는 메뉴는 다시 담아도 하나다`() = flow {
+        sellOneAtATime("ame")
+        enter()
+        assertEquals(1, orders.catalog("coffee").item("ame")?.maxQuantity)
+        orders.add("coffee", listOf(AME))
+        assertEquals("QUANTITY_LIMIT", codeOf { orders.add("coffee", listOf(AME)) })
+        assertEquals("QUANTITY_LIMIT", codeOf { orders.setQuantity("coffee", visit.cart.lines.single(), +1) })
+        assertEquals("QUANTITY_LIMIT", codeOf { orders.add("coffee", listOf(AME.copy(options = AME.options + ("size" to listOf("m")), quantity = 2))) })
+        assertEquals(1, visit.cart.itemCount)
+        orders.enter(visit.store)
+        assertEquals(1, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `담은 뒤에 다 팔렸으면 앞의 금액으로 내지 않는다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        control("PUT", "stock/coffee/item:ame", buildJsonObject { put("soldOut", true) })
+        assertEquals("SOLD_OUT", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertTrue(visit.cart.lines.single().soldOut)
+        assertFalse(visit.paying)
+        assertNull(visit.unpaid)
+        assertTrue(api.recentOrders().isEmpty())
+    }
+
+    @Test
+    fun `매장이 휴대폰 주문 받기를 끄면 넘기는 방법이 없다`() = flow {
+        fun allow(on: Boolean) = control("PUT", "stores/coffee", buildJsonObject { put("capabilities", buildJsonObject { put("handoff", on) }) })
+        val ways = { visit.session.capabilities.handoffWays }
+        enter()
+        assertTrue(ways().isNotEmpty())
+        allow(false)
+        enter()
+        assertTrue(ways().isEmpty())
+        // 담은 것이 있어도 매장에 다시 들어가면 지금 설정을 안다
+        orders.add("coffee", listOf(AME))
+        allow(true)
+        enter()
+        assertTrue(ways().isNotEmpty())
+        assertEquals(1, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `내기 직전에 매장이 멈추면 결제를 시작하지 않는다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        control("PUT", "stores/coffee", buildJsonObject { put("open", false) })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertTrue(api.recentOrders().isEmpty())
+        // 주문을 만든 바로 뒤에 멈춰도 같다
+        control("PUT", "stores/coffee", buildJsonObject { put("open", true) })
+        control("POST", "fail", buildJsonObject {
+            put("operationId", "startPayment")
+            put("code", "STORE_CLOSED")
+        })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertFalse(visit.paying)
+        assertNull(api.getOrder(checkNotNull(visit.unpaid).orderId).payment)
         assertEquals(1, visit.cart.itemCount)
     }
 }

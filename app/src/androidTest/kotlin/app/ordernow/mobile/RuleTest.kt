@@ -1,0 +1,165 @@
+package app.ordernow.mobile
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.ordernow.core.model.Catalog
+import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.Selection
+import app.ordernow.core.net.Request
+import app.ordernow.core.order.Pick
+import app.ordernow.mobile.ui.App
+import app.ordernow.mobile.ui.AppModel
+import app.ordernow.mobile.ui.Screen
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 매장이 정한 것이 바뀌었을 때 손님이 보는 화면. 더미 서버를 고쳐 가며 보고, 끝나면 되돌린다 */
+@RunWith(AndroidJUnit4::class)
+class RuleTest {
+    @get:Rule(order = 0)
+    val allowed = allowAll()
+
+    @get:Rule(order = 1)
+    val rule = createComposeRule()
+
+    private val graph = ApplicationProvider.getApplicationContext<OrderNowApp>().graph
+    private val owner = ViewModelStore()
+    private lateinit var m: AppModel
+    private val coffee: Catalog get() = m.menus.getValue("coffee")
+    private val cart get() = graph.orders.saved.value.visits.getValue("coffee").cart
+    private val ame = Pick(listOf(Selection("ame", mapOf("temp" to listOf("ice"), "size" to listOf("l")))), 0)
+
+    @Before
+    fun openCoffee() {
+        reset()
+        rule.runOnUiThread {
+            m = AppModel(graph)
+            owner.put("m", m)
+        }
+        rule.setContent { App(m) }
+        until { m.shops != null && !m.working }
+        openStore()
+    }
+
+    @After
+    fun reset() {
+        store { put("open", true) }
+        store { putJsonObject("capabilities") { put("handoff", true) } }
+        soldOut(false)
+        runBlocking { graph.orders.saved.value.visits.values.forEach { v -> v.cart.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
+        if (::m.isInitialized) rule.runOnUiThread { owner.clear() }
+    }
+
+    @Test
+    fun 한_번에_하나만_파는_메뉴는_하나_더를_누를_수_없다() {
+        rule.runOnUiThread { m.menus["coffee"] = coffee.copy(items = coffee.items.map { if (it.itemId == "ame") it.copy(maxQuantity = 1) else it }) }
+        go(Screen.ITEM) { m.openItem(coffee.item("ame")!!) }
+        rule.onNodeWithContentDescription("하나 더").performScrollTo().assertIsNotEnabled()
+        rule.runOnUiThread { m.changeQuantity(+1) }
+        assertEquals(1, m.draft!!.quantity)
+        go(Screen.CART) { m.put(ame) }
+        rule.onNodeWithContentDescription("하나 더").performScrollTo().assertIsNotEnabled()
+        assertEquals(1, cart.itemCount)
+    }
+
+    @Test
+    fun AC_12b_담은_뒤에_다_팔리면_그_줄에_적고_주문하기를_막는다() {
+        go(Screen.CART) { m.put(ame) }
+        rule.onNodeWithContentDescription("하나 더").performScrollTo().assertIsEnabled()
+        soldOut(true)
+        openStore()
+        go(Screen.CART) { m.go(Screen.CART) }
+        rule.onNodeWithText("방금 다 팔렸어요. 빼 주세요").performScrollTo().assertIsDisplayed()
+        settle()
+        rule.onNodeWithText("1개 주문하기").performClick()
+        rule.onNodeWithText("다 팔린 것을 먼저 바꾸거나 빼 주세요.").assertExists()
+        assertEquals(Screen.CART, m.screen)
+    }
+
+    @Test
+    fun AC_12b_결제를_누르기_직전에_다_팔려도_담은_메뉴로_돌아가_알린다() {
+        toSure()
+        soldOut(true)
+        go(Screen.CART) { m.pay() }
+        rule.onNodeWithText("방금 다 팔렸어요. 빼 주세요").performScrollTo().assertIsDisplayed()
+        assertTrue(graph.orders.saved.value.making.none { it.storeId == "coffee" && it.orderId == m.ticketId })
+    }
+
+    @Test
+    fun 매장이_휴대폰_주문_받기를_끄면_카드로_낼게요가_없다() {
+        go(Screen.CART) { m.put(ame) }
+        go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
+        rule.onNodeWithText("매장에서 카드로 낼게요").assertExists()
+        store { putJsonObject("capabilities") { put("handoff", false) } }
+        openStore()
+        go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
+        assertEquals(0, rule.onAllNodesWithText("매장에서 카드로 낼게요").fetchSemanticsNodes().size)
+        rule.onNodeWithText("휴대폰으로 낼게요").assertExists()
+    }
+
+    @Test
+    fun AC_15d_내기_직전에_매장이_닫히면_결제하지_않고_매장을_다시_고른다() {
+        toSure()
+        store { put("open", false) }
+        val before = runBlocking { graph.api.recentOrders().size }
+        rule.runOnUiThread { m.pay() }
+        until { m.screen == Screen.SHOP && m.shops != null && !m.working }
+        rule.onNodeWithText("지금은 주문을 받지 않아요.").assertExists()
+        assertEquals(before, runBlocking { graph.api.recentOrders().size })
+        assertNull(graph.orders.saved.value.visits.getValue("coffee").unpaid)
+        assertEquals(1, cart.itemCount)
+    }
+
+    private fun toSure() {
+        registerCard(graph)
+        go(Screen.CART) { m.put(ame) }
+        go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
+        go(Screen.SURE) { m.payByPhone() }
+    }
+
+    private fun openStore() {
+        val store = runBlocking { graph.api.findStores(null, null) }.first { it.storeId == "coffee" }
+        go(Screen.HOME) { m.openStore(store) }
+    }
+
+    private fun store(body: JsonObjectBuilder.() -> Unit) = dummy("stores/coffee", body)
+
+    private fun soldOut(on: Boolean) = dummy("stock/coffee/item:ame") { put("soldOut", on) }
+
+    private fun dummy(path: String, body: JsonObjectBuilder.() -> Unit) = runBlocking {
+        val answer = graph.connector.connect().send(Request("PUT", "/__dummy/$path", body = buildJsonObject(body)))
+        assertTrue("$path ${answer.status} ${answer.body}", answer.status in 200..299)
+    }
+
+    /** 화면이 막 바뀐 동안에는 앱이 누름을 받지 않는다 */
+    private fun settle() = Thread.sleep(900)
+
+    private fun until(done: () -> Boolean) = rule.waitUntil(20_000, done)
+
+    private fun go(to: Screen, step: () -> Unit) {
+        until { !m.working }
+        rule.runOnUiThread(step)
+        until { m.screen == to && !m.working }
+    }
+}
