@@ -17,13 +17,21 @@ import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.Selection
 import app.ordernow.core.net.Request
 import app.ordernow.core.order.Pick
+import app.ordernow.core.place.closedNote
 import app.ordernow.mobile.ui.App
 import app.ordernow.mobile.ui.AppModel
 import app.ordernow.mobile.ui.Screen
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -64,7 +72,11 @@ class RuleTest {
 
     @After
     fun reset() {
-        store { put("open", true) }
+        store {
+            put("open", true)
+            putJsonArray("closedDates") {}
+            put("hours", JsonNull)
+        }
         store { putJsonObject("capabilities") { put("handoff", true) } }
         soldOut(false)
         runBlocking { graph.orders.saved.value.visits.values.forEach { v -> v.cart.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
@@ -107,7 +119,7 @@ class RuleTest {
     }
 
     @Test
-    fun 매장이_휴대폰_주문_받기를_끄면_카드로_낼게요가_없다() {
+    fun PR_14_매장이_휴대폰_주문_받기를_끄면_카드로_낼게요가_없다() {
         go(Screen.CART) { m.put(ame) }
         go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
         rule.onNodeWithText("매장에서 카드로 낼게요").assertExists()
@@ -119,7 +131,25 @@ class RuleTest {
     }
 
     @Test
-    fun AC_15d_내기_직전에_매장이_닫히면_결제하지_않고_매장을_다시_고른다() {
+    fun AC_15d_따로_쉬는_날이면_매장_목록에_여는_때를_적고_들어가지_않는다() {
+        val seoul = ZoneId.of("Asia/Seoul")
+        store {
+            putJsonArray("closedDates") { add("${LocalDate.now(seoul)}") }
+            putJsonObject("hours") { listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun").forEach { day -> putJsonArray(day) { addJsonArray { add("08:00"); add("22:00") } } } }
+        }
+        val opens = runBlocking { graph.api.findStores(null, null) }.first { it.storeId == "coffee" }.closedNote(ZonedDateTime.now())
+        rule.runOnUiThread { m.openShops() }
+        until { m.screen == Screen.SHOP && m.shops != null && !m.working }
+        assertTrue(rule.onAllNodesWithText(opens, substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertEquals(0, rule.onAllNodesWithText("네, 여기서 할게요").fetchSemanticsNodes().size)
+        val coffee = m.shops!!.run { others + listOfNotNull(nearest) }.first { it.storeId == "coffee" }
+        rule.runOnUiThread { m.openStore(coffee) }
+        until { m.screen == Screen.SHOP && m.shops != null && !m.working && m.message != null }
+        assertEquals("지금은 주문을 받지 않아요.", m.message)
+    }
+
+    @Test
+    fun AC_14e_내기_직전에_매장이_닫히면_결제하지_않고_매장을_다시_고른다() {
         toSure()
         store { put("open", false) }
         val before = runBlocking { graph.api.recentOrders().size }

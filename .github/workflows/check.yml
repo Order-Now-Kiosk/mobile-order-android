@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21, cache: gradle }
       - run: ./gradlew testDebugUnitTest
+      - name: 건너뛴 시험이 없는지
+        run: "! grep -l '<skipped' */build/test-results/testDebugUnitTest/*.xml"
       - run: ./gradlew assembleDebug assembleRelease assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:

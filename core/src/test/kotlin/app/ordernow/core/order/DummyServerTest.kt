@@ -18,7 +18,10 @@ import app.ordernow.core.net.Request
 import app.ordernow.core.net.newId
 import app.ordernow.core.nfc.KioskLink
 import app.ordernow.core.place.Place
+import app.ordernow.core.place.closedNote
 import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -28,13 +31,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -421,7 +429,7 @@ class DummyServerTest {
     }
 
     @Test
-    fun `담은 뒤에 다 팔렸으면 앞의 금액으로 내지 않는다`() = flow {
+    fun `AC-12b 담은 뒤에 다 팔렸으면 앞의 금액으로 내지 않는다`() = flow {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
@@ -434,7 +442,7 @@ class DummyServerTest {
     }
 
     @Test
-    fun `매장이 휴대폰 주문 받기를 끄면 넘기는 방법이 없다`() = flow {
+    fun `PR-14 매장이 휴대폰 주문 받기를 끄면 넘기는 방법이 없다`() = flow {
         fun allow(on: Boolean) = control("PUT", "stores/coffee", buildJsonObject { put("capabilities", buildJsonObject { put("handoff", on) }) })
         val ways = { visit.session.capabilities.handoffWays }
         enter()
@@ -451,7 +459,7 @@ class DummyServerTest {
     }
 
     @Test
-    fun `내기 직전에 매장이 멈추면 결제를 시작하지 않는다`() = flow {
+    fun `AC-14e 내기 직전에 매장이 멈추면 결제를 시작하지 않는다`() = flow {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
@@ -468,5 +476,58 @@ class DummyServerTest {
         assertFalse(visit.paying)
         assertNull(api.getOrder(checkNotNull(visit.unpaid).orderId).payment)
         assertEquals(1, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `AC-14f 한 대만 멈추면 앱 주문은 그대로 되고 모두 멈추면 넘기는 방법만 없다`() = flow {
+        val card = card()
+        val (first, second) = Kiosk() to Kiosk()
+        fun pause(kiosk: Kiosk) = control("PUT", "devices/${kiosk.link.deviceId}", buildJsonObject { put("paused", true) })
+        pause(first)
+        enter()
+        assertTrue(visit.session.capabilities.handoffWays.isNotEmpty())
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        scope.launch { orders.follow() }
+        orders.handTo("coffee", second.link)
+        second.say("claim ${checkNotNull(orders.saved.value.liveHandoff).handoffId}")
+        second.say("pay")
+        until { s -> s.making.any { it.ticket != null } }
+
+        pause(second)
+        enter()
+        assertTrue(visit.session.capabilities.handoffWays.isEmpty())
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        val paid = orders.pay("coffee", card, visit.cart.totalWon)
+        assertEquals(PaymentStatus.SUCCEEDED, paid.payment?.status)
+    }
+
+    @Test
+    fun `AC-15d 따로 쉬는 날에는 다음에 여는 때를 알리고 주문을 받지 않는다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        val now = ZonedDateTime.now(ZoneId.of("Asia/Seoul"))
+        val daily = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        control("PUT", "stores/coffee", buildJsonObject {
+            putJsonArray("closedDates") { add("${now.toLocalDate()}") }
+            putJsonObject("hours") { daily.forEach { day -> putJsonArray(day) { addJsonArray { add("08:00"); add("22:00") } } } }
+        })
+        val store = api.findStores(null, null).first { it.storeId == "coffee" }
+        assertFalse(store.open)
+        assertEquals("내일 오전 8시에 열어요", store.closedNote(now))
+        assertEquals("STORE_CLOSED", codeOf { orders.enter(store) })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertTrue(api.recentOrders().isEmpty())
+
+        // 쉬는 날이 아니면 평소대로 연다. 담아 둔 것도 그대로다
+        control("PUT", "stores/coffee", buildJsonObject {
+            putJsonArray("closedDates") { add("${now.toLocalDate().plusDays(1)}") }
+            put("hours", JsonNull)
+        })
+        enter()
+        assertEquals(1, visit.cart.itemCount)
+        assertEquals(PaymentStatus.SUCCEEDED, orders.pay("coffee", card, visit.cart.totalWon).payment?.status)
     }
 }
