@@ -307,6 +307,38 @@ class DummyServerTest {
     }
 
     @Test
+    fun `AC-08b 다른 손님이 쓰는 키오스크에 대면 까닭을 말하고 담은 것은 그대로다`() = flow {
+        val kiosk = Kiosk()
+        kiosk.say("pick")
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        assertEquals("DEVICE_BUSY", codeOf { orders.handTo("coffee", kiosk.link) })
+        assertNull(orders.saved.value.liveHandoff)
+        orders.add("coffee", listOf(AME))
+        assertEquals(2, visit.cart.itemCount)
+    }
+
+    @Test
+    fun `AC-08d 키오스크에서 수량을 고쳐 내면 고친 수량과 낸 금액이 온다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME, Selection("latte", AME.options + ("milk" to listOf("soy")))))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        val before = visit.cart
+        scope.launch { orders.follow() }
+        orders.handTo("coffee", kiosk.link)
+        kiosk.say("claim ${checkNotNull(orders.saved.value.liveHandoff).handoffId} 3")
+        kiosk.say("pay")
+        until { s -> s.making.any { it.ticket != null } }
+        val order = orders.saved.value.making.single()
+        val first = before.lines.first()
+        assertEquals(3, order.lines.first { it.itemId == first.itemId }.quantity)
+        assertEquals(before.totalWon + 2 * first.lineAmountWon, order.totalWon)
+        assertEquals(Fulfillment.TAKEOUT, order.fulfillment)
+    }
+
+    @Test
     fun `앱이 꺼진 사이에 나온 주문을 켜자마자 맞춘다`() = flow {
         val card = card()
         enter()
