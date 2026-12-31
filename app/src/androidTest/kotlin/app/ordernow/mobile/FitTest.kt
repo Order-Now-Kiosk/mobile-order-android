@@ -1,0 +1,148 @@
+package app.ordernow.mobile
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.HandoffWay
+import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.order.kinds
+import app.ordernow.core.order.popular
+import app.ordernow.mobile.ui.App
+import app.ordernow.mobile.ui.AppModel
+import app.ordernow.mobile.ui.Screen
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+private data class Look(val width: Int, val fontScale: Float, val textSize: Int)
+
+private val LOOKS = listOf(320, 360, 412, 440).flatMap { w -> listOf(1f, 2f).flatMap { f -> (0..2).map { Look(w, f, it) } } }
+
+/** 어느 폭과 글자 크기에서도 글이 화면을 넘거나, 낱말 가운데서 줄이 바뀌거나, 서로 겹치지 않는지 본다 */
+@RunWith(AndroidJUnit4::class)
+class FitTest {
+    @get:Rule(order = 0)
+    val allowed = allowAll()
+
+    @get:Rule(order = 1)
+    val rule = createComposeRule()
+
+    private val graph = ApplicationProvider.getApplicationContext<OrderNowApp>().graph
+    private lateinit var m: AppModel
+    private var look by mutableStateOf(LOOKS.first())
+    private val problems = linkedSetOf<String>()
+
+    @Test
+    fun 모든_화면의_글이_들어간다() {
+        m = rule.runOnUiThread { AppModel(graph) }
+        rule.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(look.width.dp, 800.dp)) then DeviceConfigurationOverride.FontScale(look.fontScale)) { App(m) }
+        }
+        until { m.shops != null && !m.working }
+        check("매장")
+
+        val stores = runBlocking { graph.api.findStores(null, null) }.filter { it.open }
+        stores.forEach { store ->
+            go(Screen.HOME) { m.openStore(store) }
+            check("${store.name} 첫 화면")
+            val menu = m.catalog!!
+            menu.kinds.forEach { kind ->
+                go(Screen.LIST) { m.openList(kind.categoryId) }
+                check("${store.name} ${kind.easyName}")
+                kind.itemIds.mapNotNull(menu::item).filter { it.active }.forEach { item ->
+                    go(Screen.ITEM) { m.openItem(item) }
+                    check(item.easyName, LOOKS.filter { it.width == 320 && it.textSize != 1 })
+                    go(Screen.LIST) { m.leaveItem() }
+                }
+            }
+            go(Screen.HOME) { m.back() }
+            go(Screen.CART) { m.put(m.past.firstOrNull() ?: menu.popular(emptySet())!!) }
+            check("${store.name} 담은 메뉴")
+        }
+
+        go(Screen.WHERE) { m.order() }
+        check("먹고 가기")
+        go(Screen.PAY) { m.eat(Fulfillment.TAKEOUT) }
+        check("결제 방법")
+        go(Screen.CARD) { m.payByPhone() }
+        check("휴대폰 번호")
+        go(Screen.PAY) { m.back() }
+        go(Screen.HANDOFF) { m.startTouch(HandoffWay.QR) }
+        until { m.touch?.code != null }
+        check("QR코드")
+        go(Screen.SENT) { m.claimed() }
+        check("넘긴 뒤")
+        // 상태가 바뀌는 순간에 재지 않게, 더 바뀌지 않을 때까지 기다린다
+        until(90_000) { m.screen == Screen.TICKET && graph.orders.saved.value.orders.any { it.orderId == m.ticketId && it.status == OrderStatus.READY } }
+        rule.runOnUiThread { m.showReceipt() }
+        until { m.receipt != null }
+        check("번호와 영수증")
+        assertEquals("", problems.joinToString("\n"))
+    }
+
+    private fun until(ms: Long = 20_000, done: () -> Boolean) = rule.waitUntil(ms, done)
+
+    private fun go(to: Screen, step: () -> Unit) {
+        until { !m.working }
+        rule.runOnUiThread(step)
+        until { m.screen == to && !m.working }
+    }
+
+    private fun check(name: String, looks: List<Look> = LOOKS) {
+        looks.forEach {
+            look = it
+            rule.runOnUiThread { m.setTextSize(it.textSize) }
+            rule.waitForIdle()
+            val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+            val screen = rule.onRoot().fetchSemanticsNode().size.width
+            texts.filter { t -> t.config.getOrNull(SemanticsProperties.EditableText) == null }.also { shown ->
+                shown.forEach { t -> t.fault(screen)?.let { fault -> problems += "$name $it: $fault" } }
+                // 밀려 올라가는 내용과 늘 아래에 있는 단추는 서로 견주지 않는다
+                shown.groupBy { t -> t.scrolls() }.values.forEach { together ->
+                    together.forEachIndexed { i, a -> together.drop(i + 1).filter { b -> a.box().deflate(1f).overlaps(b.box().deflate(1f)) }.forEach { b -> problems += "$name $it: ‘${a.words()}’와 ‘${b.words()}’가 겹친다" } }
+                }
+            }
+        }
+    }
+}
+
+private fun SemanticsNode.words() = config[SemanticsProperties.Text].joinToString()
+
+private fun SemanticsNode.box() = Rect(positionInRoot, Size(size.width.toFloat(), size.height.toFloat()))
+
+private fun SemanticsNode.scrolls() = generateSequence(this) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config }
+
+private fun SemanticsNode.fault(screen: Int): String? {
+    val out = mutableListOf<TextLayoutResult>()
+    check(config[SemanticsActions.GetTextLayoutResult].action!!(out))
+    val laid = out.single()
+    val text = laid.layoutInput.text.text
+    val split = (0 until laid.lineCount - 1).firstOrNull { !text[laid.getLineEnd(it) - 1].isWhitespace() }
+    return when {
+        box().left < 0 || box().right > screen -> "‘${words()}’가 화면을 넘는다"
+        split != null -> "‘${text.substring(laid.getLineStart(split), laid.getLineEnd(split))}|’에서 낱말이 갈라진다"
+        laid.didOverflowWidth -> "‘${words()}’가 칸을 넘는다"
+        else -> null
+    }
+}

@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.ordernow.core.menu.describe
 import app.ordernow.core.menu.left
@@ -87,24 +88,21 @@ private fun Line(m: AppModel, menu: Catalog, line: CartLine, sold: Set<String>) 
     val gone = item == null || "item:${line.itemId}" in sold
     // 고른 것 가운데 다 팔린 묶음
     val again = if (gone) null else menu.left(item, line.options, sold).firstOrNull()
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
-        if (item != null) Food(menu.photoLayers(item, line.options), Modifier.size(84.dp), gray = gone)
-        Column(Modifier.weight(1f)) {
-            val (name, detail) = menu.words(line.itemId, line.options, line.easyName, line.easyOptionLabels, serving = true)
-            Words(name, Name)
-            if (item != null && item.oldName.isNotEmpty()) Words(item.oldName, Type(16f, 600, 1.4f), Modifier.padding(top = 2.dp), SubInk)
-            if (detail.isNotEmpty()) Words(detail, Body, Modifier.padding(top = 4.dp), SubInk)
-            val problem = when {
-                gone || line.soldOut && again == null -> "방금 다 팔렸어요. 빼 주세요"
-                again != null -> {
-                    val out = again.options.find { it.optionId in line.options[again.groupId].orEmpty() && soldKey(again.groupId, it.optionId) in sold }
-                    "${josa(out?.easyName ?: again.easyName, "이", "가")} 다 팔렸어요"
-                }
-                else -> null
+    PhotoAndWords(item?.let { menu.photoLayers(it, line.options) }.orEmpty(), DpSize(84.dp, 84.dp), gone) {
+        val (name, detail) = menu.words(line.itemId, line.options, line.easyName, line.easyOptionLabels, serving = true)
+        Words(name, Name)
+        if (item != null && item.oldName.isNotEmpty()) Words(item.oldName, Type(16f, 600, 1.4f), Modifier.padding(top = 2.dp), SubInk)
+        if (detail.isNotEmpty()) Words(detail, Body, Modifier.padding(top = 4.dp), SubInk)
+        val problem = when {
+            gone || line.soldOut && again == null -> "방금 다 팔렸어요. 빼 주세요"
+            again != null -> {
+                val out = again.options.find { it.optionId in line.options[again.groupId].orEmpty() && soldKey(again.groupId, it.optionId) in sold }
+                "${josa(out?.easyName ?: again.easyName, "이", "가")} 다 팔렸어요"
             }
-            if (problem == null) Words(won(line.lineAmountWon), Name, Modifier.padding(top = 6.dp))
-            else Words(problem, Type(18f, 800, 1.35f), Modifier.padding(top = 6.dp), SoldRed)
+            else -> null
         }
+        if (problem == null) Words(won(line.lineAmountWon), Name, Modifier.padding(top = 6.dp))
+        else Words(problem, Type(18f, 800, 1.35f), Modifier.padding(top = 6.dp), SoldRed)
     }
     if (item?.hideQuantity != true) Stepper(line.lineId, line.quantity, item?.maxQuantity ?: line.quantity) { m.changeQuantity(line, it) }
     Halves {

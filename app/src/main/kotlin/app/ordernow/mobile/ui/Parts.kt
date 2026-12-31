@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.ordernow.core.model.Photo
 import coil3.compose.AsyncImage
@@ -280,8 +281,7 @@ fun ListRow(key: Any, photos: List<Photo>, name: String, old: String = "", notes
     Arrangement.spacedBy(18.dp),
     Alignment.CenterVertically,
 ) {
-    if (photos.isNotEmpty()) Food(photos, Modifier.size(72.dp, 60.dp), gray = sold)
-    Column(Modifier.weight(1f)) {
+    PhotoAndWords(photos, DpSize(72.dp, 60.dp), sold, Modifier.weight(1f)) {
         Words(name, Name)
         if (old.isNotEmpty()) Words(old, OldName, Modifier.padding(top = 2.dp), SubInk)
         notes.forEach { Words(it, if (sold) Body.copy(weight = 800) else Body, Modifier.padding(top = 4.dp), if (sold) SoldRed else SubInk) }
@@ -305,6 +305,23 @@ fun Check(on: Boolean) = Box(
 ) { if (on) Words("✓", Type(19f, 800, 1f), color = Color.White, scale = fixed()) }
 
 /* ── 좁아도 안 잘리게 ── */
+
+/** 음식 사진과 그 옆의 글. 글자가 커서 낱말이 갈라질 만큼 좁으면 사진을 글 위에 놓는다 */
+@Composable
+fun PhotoAndWords(photos: List<Photo>, size: DpSize, gray: Boolean, modifier: Modifier = Modifier, words: @Composable ColumnScope.() -> Unit) = Layout(
+    { Column(content = words); if (photos.isNotEmpty()) Food(photos, Modifier.size(size), gray = gray) }, modifier,
+) { children, limits ->
+    val photo = children.getOrNull(1)?.measure(Constraints())
+    val side = if (photo == null) 0 else photo.width + 18.dp.roundToPx()
+    val beside = children[0].minIntrinsicWidth(Constraints.Infinity) <= limits.maxWidth - side
+    val text = children[0].measure(Constraints(maxWidth = limits.maxWidth - if (beside) side else 0))
+    val above = if (beside) 0 else (photo?.height ?: 0) + 10.dp.roundToPx()
+    val tall = if (beside) maxOf(photo?.height ?: 0, text.height) else above + text.height
+    layout(limits.maxWidth, tall) {
+        photo?.place(0, if (beside) (tall - photo.height) / 2 else 0)
+        text.place(if (beside) side else 0, if (beside) (tall - text.height) / 2 else above)
+    }
+}
 
 /** 한 줄에 들어가면 양 끝에([together] 면 나란히), 안 들어가면 위아래로 놓는다 */
 @Composable

@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.ordernow.mobile.ui.App
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<AppModel> { viewModelFactory { initializer { AppModel(graph) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // 화면이 다시 만들어졌거나 최근 앱 목록에서 열었으면 앞의 요청을 또 하지 않는다

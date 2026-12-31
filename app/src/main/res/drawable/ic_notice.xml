@@ -1,0 +1,10 @@
+<!-- 알림줄에는 한 가지 색만 쓸 수 있다 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="120" android:viewportHeight="120">
+    <group android:translateX="10" android:translateY="10">
+        <path android:fillColor="#ffffff"
+            android:pathData="M25.5 6a22.5 22.5 0 0 1 22.5 22.5v43a22.5 22.5 0 0 1-45 0v-43A22.5 22.5 0 0 1 25.5 6zM25.5 30a5 5 0 0 0-5 5v30a5 5 0 0 0 10 0v-30a5 5 0 0 0-5-5z" />
+        <path android:fillColor="#ffffff"
+            android:pathData="M52 94V28.5a22.5 22.5 0 0 1 45 0V94H79.5V35a5 5 0 0 0-10 0V94z" />
+    </group>
+</vector>

@@ -2,6 +2,12 @@
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowSplashScreenBackground" tools:targetApi="31" xmlns:tools="http://schemas.android.com/tools">@android:color/white</item>
+    </style>
+
+    <!-- 앱이 켜지는 동안만 보이는 화면 -->
+    <style name="App.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/logo_cobalt</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/App</item>
     </style>
 </resources>

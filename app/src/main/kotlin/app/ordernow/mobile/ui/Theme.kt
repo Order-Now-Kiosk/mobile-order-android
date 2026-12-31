@@ -1,7 +1,10 @@
 package app.ordernow.mobile.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -12,14 +15,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.ordernow.core.R as CoreR
 import app.ordernow.mobile.R
 
-/* 색과 크기는 시안의 preview.css 와 같다 */
+/* 크기와 나머지 색은 시안의 preview.css 와 같다. 누르는 색과 고른 색은 core 의 colors.xml 에서 바꾼다 */
 
 val Ink = Color(0xFF16181D)
 val SubInk = Color(0xFF4B515C)
-val Act = Color(0xFF4B3FE0)
-val Soft = Color(0xFFEDECFF)
+
+/** 누르는 것 */
+val Act @Composable @ReadOnlyComposable get() = colorResource(CoreR.color.action)
+
+/** 고른 것의 바탕 */
+val Soft @Composable @ReadOnlyComposable get() = colorResource(CoreR.color.selected)
+
 val Card = Color(0xFFF3F4F6)
 val Hairline = Color(0xFFDFE2E7)
 val Edge = Color(0xFFC3C7CE)

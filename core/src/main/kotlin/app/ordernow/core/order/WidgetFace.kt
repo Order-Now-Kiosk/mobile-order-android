@@ -17,13 +17,15 @@ sealed interface WidgetFace {
 fun widgetFace(saved: Saved, locationAllowed: Boolean): WidgetFace {
     val orders = saved.making
     val ready = orders.filter { it.status == OrderStatus.READY }.sortedBy { it.readyAt }
+    // 받으러 갈 곳이 한 군데로 적히므로 같은 매장의 번호만 함께 보인다
+    val together = ready.filter { it.storeId == ready.first().storeId }.take(2)
     val handoff = saved.liveHandoff
     val late = orders.find { it.status == OrderStatus.ACCEPTANCE_PENDING }
     val making = orders.find { it.status == OrderStatus.ACCEPTED }
     return when {
         ready.isNotEmpty() -> WidgetFace.Numbers(
-            ready.first().orderId, ready.first().storeLabel, ready.take(2).mapNotNull { it.ticket?.number },
-            "나왔어요. ${toward(ready.first().counter)} 오세요", ready = true, more = orders.size - minOf(ready.size, 2),
+            ready.first().orderId, ready.first().storeLabel, together.mapNotNull { it.ticket?.number },
+            "나왔어요. ${toward(ready.first().counter)} 오세요", ready = true, more = orders.size - together.size,
         )
         handoff != null -> WidgetFace.Waiting(
             null, saved.visits[handoff.storeId]?.store?.label ?: saved.store?.label.orEmpty(),

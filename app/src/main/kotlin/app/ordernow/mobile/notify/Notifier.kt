@@ -8,9 +8,11 @@ import android.app.PendingIntent
 import android.content.Context
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import app.ordernow.core.R as CoreR
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.order.Notice
 import app.ordernow.core.order.Saved
+import app.ordernow.core.text.toward
 import app.ordernow.mobile.MainActivity
 import app.ordernow.mobile.R
 
@@ -55,14 +57,16 @@ class Notifier(private val context: Context) {
         val order = saved.making.find { it.status != OrderStatus.READY } ?: saved.making.firstOrNull()
         val number = order?.ticket?.number
         return when {
+            order?.status == OrderStatus.READY -> base(WAITING, "${number}번 나왔어요", "${toward(order.counter)} 오세요.", order.orderId)
             number != null -> base(WAITING, "주문이 들어갔어요", "번호는 ${number}번이에요.", order.orderId)
             order != null -> base(WAITING, "결제는 됐어요", "번호를 기다리고 있어요.", order.orderId)
-            else -> base(WAITING, "메뉴를 넘겼어요", "키오스크에서 결제해 주세요.", null)
+            saved.liveHandoff != null -> base(WAITING, "메뉴를 넘겼어요", "키오스크에서 결제해 주세요.", null)
+            else -> base(WAITING, "결제하고 있어요", "다시 결제하지 마세요.", null)
         }.setOngoing(true).setSilent(true).build()
     }
 
     private fun base(channel: String, title: String, body: String, orderId: String?) = NotificationCompat.Builder(context, channel)
-        .setSmallIcon(R.drawable.ic_bubble).setColor(context.getColor(R.color.act))
+        .setSmallIcon(R.drawable.ic_notice).setColor(context.getColor(CoreR.color.action))
         .setContentTitle(title).setContentText(body)
         .setContentIntent(
             PendingIntent.getActivity(context, orderId.hashCode(), MainActivity.ticket(context, orderId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),

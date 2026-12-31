@@ -22,4 +22,6 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.glance.appwidget)
+
+    testImplementation(libs.junit)
 }

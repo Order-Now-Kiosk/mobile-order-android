@@ -1,3 +1,5 @@
+<!-- 로고의 색. 로고에만 쓴다 -->
 <resources>
-    <color name="act">#4b3fe0</color>
+    <color name="logo_cobalt">#2F45FF</color>
+    <color name="logo_pink">#FF6FA5</color>
 </resources>

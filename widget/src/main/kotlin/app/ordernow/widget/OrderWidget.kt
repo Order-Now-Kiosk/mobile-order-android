@@ -39,6 +39,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import app.ordernow.core.R as CoreR
 import app.ordernow.core.order.WidgetFace
 import kotlinx.coroutines.flow.Flow
 
@@ -57,7 +58,6 @@ interface WidgetHost {
 
 private val INK = Color(0xFF16181D)
 private val SOFT_INK = Color(0xFF4B515C)
-private val ACT = Color(0xFF4B3FE0)
 private val LIGHT = Color(0xFFDFE2E8)
 private val GREEN = Color(0xFF7DF0AE)
 private val PADDING = 16.dp
@@ -101,7 +101,7 @@ private fun Card(face: WidgetFace, scale: Float, open: Intent) {
             Frame(if (face.ready) R.drawable.card_ready else R.drawable.card, open, "${face.numbers.joinToString(", ") { "${it}번" }}. ${face.note}. ${face.place}") {
                 Lines(
                     listOf(Line(face.place, small), Line(face.numbers.joinToString(" · ") + "번", if (two) 56f else 84f), Line(face.note, status)) + listOfNotNull(more(face.more)?.let { Line(it, small) }),
-                    big = if (face.ready) Color.White else INK, note = if (face.ready) GREEN else ACT, small = if (face.ready) LIGHT else SOFT_INK,
+                    big = if (face.ready) Color.White else INK, note = if (face.ready) GREEN else Color(LocalContext.current.getColor(CoreR.color.action)), small = if (face.ready) LIGHT else SOFT_INK,
                 )
             }
         }

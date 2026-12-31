@@ -136,19 +136,21 @@ private fun Bright(full: Boolean) {
 
 /** 휴대폰과 두 줄 물결. 시안의 그림과 같은 좌표다 */
 @Composable
-private fun PhoneMark() = Canvas(Modifier.width(170.dp).aspectRatio(86f / 84f)) {
-    val unit = size.width / 86f
-    val line = Stroke(5f, cap = StrokeCap.Round)
-    val waves = Path().apply {
-        moveTo(74f, 46f)
-        relativeQuadraticTo(8f, 14f, 0f, 28f)
-        moveTo(86f, 38f)
-        relativeQuadraticTo(14f, 22f, 0f, 44f)
-    }
-    scale(unit, Offset.Zero) {
-        translate(-16f, -20f) {
-            drawRoundRect(Act, Offset(20f, 24f), Size(40f, 76f), CornerRadius(8f), line)
-            drawPath(waves, Act, style = line)
+private fun PhoneMark() {
+    val color = Act
+    Canvas(Modifier.width(170.dp).aspectRatio(86f / 84f)) {
+        val line = Stroke(5f, cap = StrokeCap.Round)
+        val waves = Path().apply {
+            moveTo(74f, 46f)
+            relativeQuadraticTo(8f, 14f, 0f, 28f)
+            moveTo(86f, 38f)
+            relativeQuadraticTo(14f, 22f, 0f, 44f)
+        }
+        scale(size.width / 86f, Offset.Zero) {
+            translate(-16f, -20f) {
+                drawRoundRect(color, Offset(20f, 24f), Size(40f, 76f), CornerRadius(8f), line)
+                drawPath(waves, color, style = line)
+            }
         }
     }
 }

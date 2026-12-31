@@ -1,0 +1,5 @@
+<!-- 누르는 것과 고른 것의 색. 앱 화면, 위젯, 알림이 모두 여기서 가져간다 -->
+<resources>
+    <color name="action">#2F45FF</color>
+    <color name="selected">#E9ECFF</color>
+</resources>

@@ -188,6 +188,15 @@ class WidgetFaceTest {
     }
 
     @Test
+    fun `다른 매장의 번호는 외 몇 건으로만 적는다`() {
+        val saved = Saved(orders = listOf(ready("a", 609, 1).copy(storeId = "korean", storeLabel = "모은밥상 종로점"), ready("b", 101, 2)))
+        val face = widgetFace(saved, true) as WidgetFace.Numbers
+        assertEquals("모은밥상 종로점", face.place)
+        assertEquals(listOf(609), face.numbers)
+        assertEquals(1, face.more)
+    }
+
+    @Test
     fun `결제 중이 만드는 것보다 급하다`() {
         val saved = Saved(store = store(), orders = listOf(order()), handoff = handoff(HandoffStatus.CLAIMED))
         assertEquals(WidgetFace.Waiting(null, "모은커피 시청점", "4,000원", "키오스크에서 결제 중이에요", more = 1), widgetFace(saved, true))
