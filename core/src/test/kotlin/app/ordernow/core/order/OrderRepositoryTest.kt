@@ -26,6 +26,7 @@ import app.ordernow.core.net.Response
 import app.ordernow.core.net.json
 import app.ordernow.core.ok
 import app.ordernow.core.order
+import app.ordernow.core.seed
 import app.ordernow.core.store
 import java.io.IOException
 import java.time.Instant
@@ -62,6 +63,7 @@ class OrderRepositoryTest {
         STOCK to { ok("""{"stock":[]}""") },
         CART to { ok(json.encodeToString(cart())) },
         SESSION to { ok(json.encodeToString(session)) },
+        "GET /v1/stores/coffee/catalog?version=1" to { ok(json.encodeToString(seed("coffee"))) },
     )
     private val transport = FakeTransport { answers.getValue(it.name)() }
     private val client = ApiClient({ transport }, MemoryVault(), "1.0.0", "ins_1")

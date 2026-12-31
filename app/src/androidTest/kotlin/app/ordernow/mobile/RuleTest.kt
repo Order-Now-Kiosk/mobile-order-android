@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.LineDiff
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.Selection
 import app.ordernow.core.net.Request
@@ -85,7 +86,8 @@ class RuleTest {
         }
         store { putJsonObject("capabilities") { put("handoff", true) } }
         soldOut(false)
-        runBlocking { graph.orders.saved.value.visits.values.forEach { v -> v.cart.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
+        dummy("stock/coffee/option:extra:shot") { put("soldOut", false) }
+        runBlocking { graph.orders.saved.value.visits.values.forEach { v -> v.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
         if (::m.isInitialized) rule.runOnUiThread { owner.clear() }
     }
 
@@ -122,6 +124,44 @@ class RuleTest {
         go(Screen.CART) { m.pay(cart) }
         rule.onNodeWithText("방금 다 팔렸어요. 빼 주세요").performScrollTo().assertIsDisplayed()
         assertTrue(graph.orders.saved.value.making.none { it.storeId == "coffee" && it.orderId == m.ticketId })
+    }
+
+    @Test
+    fun 담은_뒤에_다_팔린_추가는_눌러서_뺄_수_있다() {
+        go(Screen.CART) { m.put(Pick(listOf(Selection("ame", ame.lines.single().options + ("extra" to listOf("shot")))), 0)) }
+        dummy("stock/coffee/option:extra:shot") { put("soldOut", true) }
+        openStore()
+        go(Screen.CART) { m.go(Screen.CART) }
+        go(Screen.ITEM) { m.edit(cart.lines.single()) }
+        settle()
+        rule.onNodeWithText(coffee.groups.first { it.groupId == "extra" }.options.first { it.optionId == "shot" }.easyName).performScrollTo().performClick()
+        assertEquals(null, m.draft!!.options["extra"])
+        go(Screen.CART) { m.putDraft() }
+        assertEquals(null, cart.lines.single().options["extra"])
+        assertTrue(cart.lines.none { it.soldOut })
+    }
+
+    @Test
+    fun 못_담은_줄은_까닭과_함께_보이고_빼기_전에는_주문하지_않는다() {
+        go(Screen.CART) { m.put(ame) }
+        val line = cart.lines.single()
+        rule.runOnUiThread {
+            m.menus["coffee"] = coffee.copy(items = coffee.items.filter { it.itemId != "latte" })
+            graph.orders.update { s ->
+                s.withVisit("coffee") {
+                    it.copy(
+                        lost = listOf(line.copy(lineId = "lin_lost", itemId = "latte", easyName = "라떼", soldOut = true)),
+                        diffs = listOf(LineDiff(line.lineId, line.itemId, "PRICE_CHANGED", 3500, line.lineAmountWon)),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("이제 팔지 않는 메뉴예요. 빼 주세요").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("값이 3,500원에서 4,000원으로 바뀌었어요").performScrollTo().assertIsDisplayed()
+        rule.runOnUiThread { m.order() }
+        assertEquals(Screen.CART, m.screen)
+        rule.runOnUiThread { m.remove(graph.orders.saved.value.visits.getValue("coffee").lost.single()) }
+        go(Screen.WHERE) { m.order() }
     }
 
     @Test

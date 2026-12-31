@@ -1,7 +1,9 @@
 package app.ordernow.core.order
 
+import app.ordernow.core.menu.Price
 import app.ordernow.core.menu.optionsKey
 import app.ordernow.core.menu.photoLayers
+import app.ordernow.core.menu.price
 import app.ordernow.core.model.Cart
 import app.ordernow.core.model.CartLine
 import app.ordernow.core.model.Catalog
@@ -9,6 +11,7 @@ import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.Handoff
 import app.ordernow.core.model.HandoffCode
 import app.ordernow.core.model.HandoffStatus
+import app.ordernow.core.model.LineDiff
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
@@ -115,7 +118,7 @@ class OrderRepository(
                 val known = state.value.visits[store.storeId]
                 val atStore = if (known == null || store.distanceM != null) store.atStore else known.atStore
                 try {
-                    if (known == null || known.cart.lines.isEmpty()) put(open(here, atStore)) else resume(known, atStore)
+                    if (known == null || known.lines.isEmpty()) put(open(here, atStore)) else resume(known, atStore)
                 } catch (e: ApiException) {
                     // 담아 둔 것은 벌써 냈다. 빈 장바구니로 새로 시작한다
                     if (e.code != "ALREADY_PAID") throw e
@@ -129,11 +132,10 @@ class OrderRepository(
         update { it.copy(store = here) }
     }
 
-    suspend fun catalog(storeId: String): Catalog {
-        val version = visit(storeId).session.catalogVersion
-        return catalogs[storeId]?.takeIf { it.catalogVersion == version }
-            ?: (shelf.load(storeId, version) ?: api.getCatalog(storeId, version).also(shelf::save)).also { catalogs[storeId] = it }
-    }
+    suspend fun catalog(storeId: String): Catalog = menu(storeId, visit(storeId).session.catalogVersion)
+
+    private suspend fun menu(storeId: String, version: Int): Catalog = catalogs[storeId]?.takeIf { it.catalogVersion == version }
+        ?: (shelf.load(storeId, version) ?: api.getCatalog(storeId, version).also(shelf::save)).also { catalogs[storeId] = it }
 
     /** 들어가 보지 않은 매장의 지금 메뉴판. 목록의 사진이나 지난 주문의 이름에 쓴다 */
     suspend fun glance(storeId: String): Catalog = catalogs[storeId] ?: api.getCatalog(storeId, version = null)
@@ -163,10 +165,20 @@ class OrderRepository(
         change(storeId) { cart -> cart.same(line).let { CartCommand.setQuantity(it, it.quantity + by) } }
 
     /** 두 번 눌러 벌써 빠졌으면 할 일이 없다 */
-    suspend fun remove(storeId: String, line: CartLine) = change(storeId) { cart -> cart.find(line)?.let(CartCommand::remove) }
+    suspend fun remove(storeId: String, line: CartLine) {
+        if (isLost(storeId, line)) dropLost(storeId, line) else change(storeId) { cart -> cart.find(line)?.let(CartCommand::remove) }
+    }
 
-    suspend fun replace(storeId: String, line: CartLine, to: Selection) =
-        change(storeId) { CartCommand.change(it.same(line), to.options, to.quantity) }
+    suspend fun replace(storeId: String, line: CartLine, to: Selection) {
+        if (isLost(storeId, line)) {
+            add(storeId, listOf(to))
+            dropLost(storeId, line)
+        } else change(storeId) { CartCommand.change(it.same(line), to.options, to.quantity) }
+    }
+
+    private fun isLost(storeId: String, line: CartLine) = state.value.visits[storeId]?.lost.orEmpty().any { it.lineId == line.lineId }
+
+    private fun dropLost(storeId: String, line: CartLine) = update { it.withVisit(storeId) { v -> v.copy(lost = v.lost.filter { l -> l.lineId != line.lineId }) } }
 
     suspend fun setFulfillment(storeId: String, value: Fulfillment) = change(storeId) { CartCommand.setFulfillment(value) }
 
@@ -194,7 +206,7 @@ class OrderRepository(
                 else -> throw e
             }
         }
-        update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
+        update { it.withVisit(storeId) { v -> v.edited(cart) } }
     }
 
     /** 없어진 것이 아니라, 로그인이 풀려 회원의 것을 서버가 보여 주지 않는다 */
@@ -251,15 +263,35 @@ class OrderRepository(
         }
     }
 
-    /** 세션이 끝났으면 새로 만들고 담았던 것을 다시 담는다. 벌써 낸 것이면 ALREADY_PAID. 이제 못 파는 것은 빠진다 */
+    /** 새 세션을 만들고 담았던 것을 다시 담는다. 이제 못 담는 줄은 [Visit.lost] 로 남긴다. 벌써 낸 것이면 ALREADY_PAID */
     private suspend fun reopen(old: Visit): Visit {
         checkNotPaid(old)
-        var visit = open(old.store, old.atStore, old.cart.fulfillment)
-        for (some in old.cart.lines.filter { !it.soldOut }.chunked(ADD_LIMIT)) {
-            visit = visit.copy(cart = api.changeCart(visit.cart, CartCommand.add(some.map { Selection(it.itemId, it.options, it.quantity) })))
+        val storeId = old.store.storeId
+        val opened = open(old.store, old.atStore, old.cart.fulfillment)
+        refreshStock(storeId)
+        val menu = menu(storeId, opened.session.catalogVersion)
+        val sold = sold.value[storeId].orEmpty()
+        val (fine, lost) = (old.cart.lines + old.lost).partition { menu.sells(it, sold) }
+        var cart = opened.cart
+        for (some in fine.chunked(ADD_LIMIT)) {
+            cart = api.changeCart(cart, CartCommand.add(some.map { Selection(it.itemId, it.options, it.quantity) }))
         }
-        put(visit)
-        return visit
+        val diffs = fine.mapNotNull { was ->
+            val now = cart.find(was)?.takeIf { it.quantity == was.quantity && it.lineAmountWon != was.lineAmountWon } ?: return@mapNotNull null
+            LineDiff(now.lineId, now.itemId, "PRICE_CHANGED", was.lineAmountWon, now.lineAmountWon)
+        }
+        return opened.copy(cart = cart, returned = old.returned, lost = lost.map { it.copy(soldOut = true) }, diffs = diffs).also(::put)
+    }
+
+    private fun Catalog.sells(line: CartLine, sold: Set<String>) =
+        item(line.itemId)?.active == true && price(Selection(line.itemId, line.options, line.quantity), sold) is Price.Ok
+
+    /** 서버가 새 값으로 다시 매겼다. 그 값의 메뉴판도 함께 받는다 */
+    private suspend fun reprice(storeId: String, diffs: List<LineDiff>) {
+        reload(storeId)
+        val menu = api.getCatalog(storeId, version = null).also(shelf::save)
+        catalogs[storeId] = menu
+        update { it.withVisit(storeId) { v -> v.copy(session = v.session.copy(catalogVersion = menu.catalogVersion), diffs = diffs) } }
     }
 
     /**
@@ -306,7 +338,7 @@ class OrderRepository(
             if (visit.cart.cartId != seen.cartId || visit.cart.revision != seen.revision) throw ApiException("CART_CHANGED")
             val order = try {
                 // 같은 장바구니면 서버가 앞의 주문을 그대로 준다
-                orCatchUp(storeId) { api.createOrder(visit.session.sessionId, visit.cart, visit.cart.fulfillment ?: Fulfillment.DINE_IN) }
+                orCatchUp(storeId) { api.createOrder(it.session.sessionId, it.cart, it.cart.fulfillment ?: Fulfillment.DINE_IN) }
             } catch (e: ApiException) {
                 // 못 보낸 줄 알았던 결제가 갔다
                 visit.unpaid?.takeIf { e.code == "ALREADY_PAID" } ?: throw e
@@ -366,7 +398,7 @@ class OrderRepository(
     /** QR코드에 담을 일회용 번호. 메뉴나 금액은 들어 있지 않다 */
     suspend fun handoffCode(storeId: String): HandoffCode = turn.withLock {
         dropUnpaid(storeId)
-        orCatchUp(storeId) { api.createHandoffCode(visit(storeId).cart, state.value.textLevel) }.also { offer(storeId) }
+        orCatchUp(storeId) { api.createHandoffCode(it.cart, state.value.textLevel) }.also { offer(storeId) }
     }
 
     /** 휴대폰을 댄 키오스크로 넘긴다. 두 번 대도 인계는 하나다 */
@@ -375,7 +407,7 @@ class OrderRepository(
             if (state.value.liveHandoff?.storeId == storeId) return
             dropUnpaid(storeId)
             try {
-                orCatchUp(storeId) { api.createHandoff(visit(storeId).cart, link, state.value.textLevel) }
+                orCatchUp(storeId) { api.createHandoff(it.cart, link, state.value.textLevel) }
             } catch (e: ApiException) {
                 if (e.temporary) offer(storeId)
                 throw e
@@ -469,13 +501,28 @@ class OrderRepository(
         return asks.map { done(it) }.all { it }
     }
 
-    /** 담은 메뉴가 서버와 달라 거절되면 맞춘 다음에 알린다 */
-    private suspend fun <T> orCatchUp(storeId: String, ask: suspend () -> T): T = try {
-        ask()
-    } catch (e: ApiException) {
-        if (e.code in CART_PROBLEMS) reload(storeId)
-        if (e.code == "SOLD_OUT") refreshStock(storeId)
-        throw e
+    /** 담은 것이 서버와 달라 거절되면 맞춘 다음에 알린다. 세션만 끝났고 담은 것이 그대로면 이어서 한다 */
+    private suspend fun <T> orCatchUp(storeId: String, ask: suspend (Visit) -> T): T {
+        val visit = visit(storeId)
+        if (visit.lost.isNotEmpty()) throw ApiException("CART_CHANGED")
+        return try {
+            ask(visit)
+        } catch (e: ApiException) {
+            when {
+                e.code in GONE -> {
+                    val fresh = reopen(visit)
+                    if (fresh.lost.isNotEmpty()) throw ApiException("CART_CHANGED")
+                    if (fresh.diffs.isNotEmpty()) throw ApiException("QUOTE_CHANGED")
+                    return ask(fresh)
+                }
+                // 없어진 메뉴나 선택지가 든 장바구니는 새 메뉴판의 것으로 옮겨야 나머지를 살 수 있다
+                e.code == "MENU_CHANGED" || e.error.diffs.any { it.reason == "OPTION_UNAVAILABLE" && it.groupId == null } -> reopen(visit)
+                e.code == "QUOTE_CHANGED" -> reprice(storeId, e.error.diffs)
+                e.code in CART_PROBLEMS -> reload(storeId)
+            }
+            if (e.code == "SOLD_OUT") refreshStock(storeId)
+            throw e
+        }
     }
 
     /** 앱을 열 때. 다른 데서 끝난 주문을 맞춘다 */

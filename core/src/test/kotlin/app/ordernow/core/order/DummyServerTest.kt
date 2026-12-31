@@ -475,8 +475,8 @@ class DummyServerTest {
 
     private suspend fun codeOf(block: suspend () -> Unit) = (runCatching { block() }.exceptionOrNull() as ApiException).code
 
-    /** 매니저가 편집기에서 한 메뉴를 한 번에 하나만 팔게 고친다 */
-    private suspend fun sellOneAtATime(itemId: String) {
+    /** 매니저가 편집기에서 메뉴 하나를 고쳐 공개한다 */
+    private suspend fun publish(itemId: String, name: String, value: JsonElement) {
         val client = ApiClient({ connector.connect() }, MemoryVault(), "1.0.0", newId("ins"))
         Contract(client).run { finishPhoneLogin(startPhoneLogin("01000000000"), checkNotNull(connector.dummy?.smsCode)) }
         val draft = checkNotNull(client.send("GET", "/v1/stores/coffee/catalog-draft")).jsonObject
@@ -485,7 +485,7 @@ class DummyServerTest {
             "authorization" to "Bearer ${client.tokens.access()}", "x-client" to "manager/1.0.0",
             "idempotency-key" to newId("key"), "if-match" to saved.getValue("revision").toString(),
         )
-        val item = JsonObject(saved.getValue("value").jsonObject + ("maxQuantity" to JsonPrimitive(1)))
+        val item = JsonObject(saved.getValue("value").jsonObject + (name to value))
         val answer = connector.connect().send(Request("PUT", "/v1/stores/coffee/items/$itemId", headers, item))
         assertEquals("${answer.body}", 200, answer.status)
         client.send("POST", "/v1/stores/coffee/catalog/publish", buildJsonObject { put("expectedCatalogVersion", draft.getValue("publishedVersion")) })
@@ -493,7 +493,7 @@ class DummyServerTest {
 
     @Test
     fun `한 번에 하나만 파는 메뉴는 다시 담아도 하나다`() = flow {
-        sellOneAtATime("ame")
+        publish("ame", "maxQuantity", JsonPrimitive(1))
         enter()
         assertEquals(1, orders.catalog("coffee").item("ame")?.maxQuantity)
         orders.add("coffee", listOf(AME))
@@ -503,6 +503,92 @@ class DummyServerTest {
         assertEquals(1, visit.cart.itemCount)
         orders.enter(visit.store)
         assertEquals(1, visit.cart.itemCount)
+    }
+
+    private val latte = Selection("latte", AME.options + ("milk" to listOf("soy")))
+
+    private fun failOnce(operationId: String, code: String) = control("POST", "fail", buildJsonObject {
+        put("operationId", operationId)
+        put("code", code)
+    })
+
+    @Test
+    fun `세션이 끝난 사이에 하나가 다 팔렸으면 나머지는 담고 그 줄만 다시 고르게 한다`() = flow {
+        enter()
+        orders.add("coffee", listOf(AME, latte))
+        control("PUT", "stock/coffee/item:ame", buildJsonObject { put("soldOut", true) })
+        failOnce("changeCart", "SESSION_EXPIRED")
+        orders.setQuantity("coffee", visit.cart.lines.first { it.itemId == "latte" }, +1)
+        assertEquals(listOf("latte" to 2), visit.cart.lines.map { it.itemId to it.quantity })
+        assertEquals(listOf("ame"), visit.lost.map { it.itemId })
+        assertTrue(visit.lines.single { it.itemId == "ame" }.soldOut)
+
+        orders.remove("coffee", visit.lost.single())
+        assertEquals(1, visit.lines.size)
+    }
+
+    @Test
+    fun `못 담은 줄을 다른 것으로 바꾸면 담기고 다시 팔면 저절로 담긴다`() = flow {
+        fun soldOut(key: String, on: Boolean) = control("PUT", "stock/coffee/$key", buildJsonObject { put("soldOut", on) })
+        enter()
+        orders.add("coffee", listOf(AME, latte))
+        soldOut("item:latte", true)
+        soldOut("option:size:l", true)
+        failOnce("getCart", "SESSION_EXPIRED")
+        enter()
+        assertEquals(setOf("ame", "latte"), visit.lost.map { it.itemId }.toSet())
+        orders.replace("coffee", visit.lost.first { it.itemId == "ame" }, AME.copy(options = AME.options + ("size" to listOf("m"))))
+        assertEquals(listOf("ame") to listOf("latte"), visit.cart.lines.map { it.itemId } to visit.lost.map { it.itemId })
+        soldOut("item:latte", false)
+        soldOut("option:size:l", false)
+        failOnce("getCart", "SESSION_EXPIRED")
+        enter()
+        assertEquals(setOf("ame", "latte"), visit.cart.lines.map { it.itemId }.toSet())
+        assertTrue(visit.lost.isEmpty())
+    }
+
+    @Test
+    fun `세션이 끝난 채로 내거나 넘겨도 담은 그대로 이어 간다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        failOnce("createHandoffCode", "SESSION_EXPIRED")
+        assertTrue(orders.handoffCode("coffee").qrText.startsWith("ON1/coffee/"))
+        failOnce("createOrder", "SESSION_EXPIRED")
+        assertEquals(PaymentStatus.SUCCEEDED, orders.pay("coffee", card, visit.cart).payment?.status)
+    }
+
+    @Test
+    fun `담은 뒤에 값이 바뀌면 줄의 앞뒤 값과 새 메뉴판을 받고 새 금액으로만 낸다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME.copy(quantity = 2)))
+        val before = checkNotNull(orders.catalog("coffee").item("ame")).priceWon
+        publish("ame", "priceWon", JsonPrimitive(before + 500))
+        val seen = visit.cart
+        assertEquals("QUOTE_CHANGED", codeOf { orders.pay("coffee", card, seen) })
+        val diff = visit.diffs.single()
+        assertEquals(visit.cart.lines.single().lineId, diff.lineId)
+        assertEquals(8000 to 9000, diff.beforeWon to diff.afterWon)
+        assertEquals(before + 500, orders.catalog("coffee").item("ame")?.priceWon)
+        assertEquals("QUOTE_CHANGED", codeOf { orders.pay("coffee", card, seen) })
+        orders.setQuantity("coffee", visit.cart.lines.single(), -1)
+        assertTrue(visit.diffs.isEmpty())
+        assertEquals(4500, orders.pay("coffee", card, visit.cart).totalWon)
+    }
+
+    @Test
+    fun `담은 메뉴를 이제 팔지 않으면 그 줄을 표시하고 나머지는 낼 수 있다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME, latte))
+        publish("ame", "active", JsonPrimitive(false))
+        assertEquals("MENU_CHANGED", codeOf { orders.pay("coffee", card, visit.cart) })
+        assertEquals(listOf("ame"), visit.lost.map { it.itemId })
+        assertEquals(false, orders.catalog("coffee").item("ame")?.active ?: false)
+        orders.remove("coffee", visit.lost.single())
+        assertEquals(listOf("latte"), orders.pay("coffee", card, visit.cart).lines.map { it.itemId })
     }
 
     @Test

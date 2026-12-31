@@ -1,8 +1,10 @@
 package app.ordernow.core.order
 
 import app.ordernow.core.model.Cart
+import app.ordernow.core.model.CartLine
 import app.ordernow.core.model.Handoff
 import app.ordernow.core.model.HandoffStatus
+import app.ordernow.core.model.LineDiff
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.Payment
@@ -27,6 +29,10 @@ data class Visit(
     val atStore: Boolean = true,
     /** 키오스크에서 돌아온 주문. 매장·포장을 다시 묻지 않는다 */
     val returned: Boolean = false,
+    /** 세션이나 메뉴판이 바뀌어 새 장바구니에 못 담은 줄. 손님이 바꾸거나 뺄 때까지 보이고, 그 전에는 주문하지 않는다 */
+    val lost: List<CartLine> = emptyList(),
+    /** 값이 바뀐 줄. 손님이 그 줄을 고칠 때까지 앞뒤 값을 보인다 */
+    val diffs: List<LineDiff> = emptyList(),
     /** QR코드를 보였거나 대 놓고 답을 못 들었다. 이때까지는 키오스크가 받을 수 있어서 화면을 떠나도 듣는다 */
     val offeredUntil: Long? = null,
     /** 앱에서 내려고 만든, 아직 돈을 내지 않은 주문 */
@@ -38,6 +44,14 @@ data class Visit(
     val paying get() = sent != null || unpaid?.payment.waiting
 
     val canPayByPhone get() = session.capabilities.appPayment && (atStore || session.capabilities.preorder)
+
+    val lines get() = cart.newestFirst + lost
+    val count get() = lines.sumOf { it.quantity }
+
+    /** 손님이 고친 장바구니. 고친 줄에는 값이 바뀌었다는 말을 더 하지 않는다 */
+    fun edited(fresh: Cart) = copy(cart = fresh, diffs = diffs.filter { d -> d.lineId?.let { cart.line(it) == fresh.line(it) } == true })
+
+    private fun Cart.line(id: String) = lines.find { it.lineId == id }
 
     /** 인계에 딸려 온 장바구니. 가진 것보다 앞의 것이면 그대로 둔다 */
     fun withCart(fresh: Cart) = if (fresh.cartId != cart.cartId || fresh.revision < cart.revision) this else copy(cart = fresh)

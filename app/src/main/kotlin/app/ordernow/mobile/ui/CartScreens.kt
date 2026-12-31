@@ -43,8 +43,8 @@ private val Catalog.label get() = "$name $branch"
 @Composable
 fun CartScreen(m: AppModel, saved: Saved) {
     val menu = m.catalog ?: return
-    val cart = saved.visits[menu.storeId]?.cart
-    if (cart == null || cart.lines.isEmpty()) {
+    val visit = saved.visits[menu.storeId]
+    if (visit == null || visit.lines.isEmpty()) {
         Page(m.message) {
             Heading("담은 메뉴", above = menu.label)
             Tell(m)
@@ -53,6 +53,7 @@ fun CartScreen(m: AppModel, saved: Saved) {
         }
         return
     }
+    val cart = visit.cart
     val soldOut by m.orders.soldOut.collectAsState()
     Page(
         m.message,
@@ -72,15 +73,15 @@ fun CartScreen(m: AppModel, saved: Saved) {
             Heading("담은 메뉴", above = menu.label, below = "주문하기를 눌러도 아직 돈이 나가지 않아요.")
         }
         Tell(m)
-        Column(Modifier.pull(8.dp)) { cart.newestFirst.forEach { Line(m, menu, it, soldOut[menu.storeId].orEmpty()) } }
+        Column(Modifier.pull(8.dp)) { visit.lines.forEach { Line(m, menu, visit, it, soldOut[menu.storeId].orEmpty()) } }
     }
 }
 
 @Composable
-private fun Line(m: AppModel, menu: Catalog, line: CartLine, sold: Set<String>) = Column(
+private fun Line(m: AppModel, menu: Catalog, visit: Visit, line: CartLine, sold: Set<String>) = Column(
     Modifier.fillMaxWidth().underline().padding(vertical = 20.dp), Arrangement.spacedBy(16.dp),
 ) {
-    val item = menu.item(line.itemId)
+    val item = menu.item(line.itemId)?.takeIf { it.active }
     val gone = item == null || "item:${line.itemId}" in sold
     // 고른 것 가운데 다 팔린 묶음
     val again = if (gone) null else menu.left(item, line.options, sold).firstOrNull()
@@ -90,6 +91,7 @@ private fun Line(m: AppModel, menu: Catalog, line: CartLine, sold: Set<String>) 
         if (item != null && item.oldName.isNotEmpty()) Words(item.oldName, Type(16f, 600, 1.4f), Modifier.padding(top = 2.dp), SubInk)
         if (detail.isNotEmpty()) Words(detail, Body, Modifier.padding(top = 4.dp), SubInk)
         val problem = when {
+            item == null -> "이제 팔지 않는 메뉴예요. 빼 주세요"
             gone || line.soldOut && again == null -> "방금 다 팔렸어요. 빼 주세요"
             again != null -> {
                 val out = again.options.find { it.optionId in line.options[again.groupId].orEmpty() && soldKey(again.groupId, it.optionId) in sold }
@@ -97,10 +99,13 @@ private fun Line(m: AppModel, menu: Catalog, line: CartLine, sold: Set<String>) 
             }
             else -> null
         }
-        if (problem == null) Words(won(line.lineAmountWon), Name, Modifier.padding(top = 6.dp))
-        else Words(problem, Type(18f, 800, 1.35f), Modifier.padding(top = 6.dp), SoldRed)
+        if (problem == null) {
+            Words(won(line.lineAmountWon), Name, Modifier.padding(top = 6.dp))
+            val before = visit.diffs.find { it.lineId == line.lineId }?.beforeWon
+            if (before != null) Words("값이 ${won(before)}에서 ${won(line.lineAmountWon)}으로 바뀌었어요", Body, Modifier.padding(top = 4.dp), SubInk)
+        } else Words(problem, Type(18f, 800, 1.35f), Modifier.padding(top = 6.dp), SoldRed)
     }
-    if (item?.hideQuantity != true) Stepper(line.lineId, line.quantity, item?.maxQuantity ?: line.quantity) { m.changeQuantity(line, it) }
+    if (item?.hideQuantity != true && line !in visit.lost) Stepper(line.lineId, line.quantity, item?.maxQuantity ?: line.quantity) { m.changeQuantity(line, it) }
     Halves {
         if (item != null && !gone && item.groupIds.isNotEmpty()) {
             Mini(if (again == null) "바꾸기" else "${again.easyName} 다시 고르기", strong = again != null, key = "edit${line.lineId}") { m.edit(line) }

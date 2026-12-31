@@ -64,7 +64,7 @@ class LeaveTest {
     @After
     fun close() {
         graph.listeners.value -= this
-        runBlocking { saved.visits.values.forEach { v -> v.cart.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
+        runBlocking { saved.visits.values.forEach { v -> v.lines.forEach { graph.orders.remove(v.store.storeId, it) } } }
         main { owner.clear() }
     }
 

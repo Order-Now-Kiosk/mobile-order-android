@@ -168,6 +168,12 @@ class AppModel(val graph: Graph) : ViewModel() {
             }
         }
         viewModelScope.launch {
+            // 고르는 동안 매장이 메뉴판을 바꿨으면 새것으로 보인다
+            orders.saved.map { s -> s.visits.mapValues { it.value.session.catalogVersion } }.distinctUntilChanged().collect { versions ->
+                for ((id, version) in versions) if (menus[id].let { it != null && it.catalogVersion != version }) quietly { menus[id] = orders.catalog(id) }
+            }
+        }
+        viewModelScope.launch {
             var ready = emptySet<String>()
             orders.saved.map { it.orders }.distinctUntilChanged().collect { now ->
                 val fresh = now.filter { it.status == OrderStatus.READY }.map { it.orderId }.toSet()
@@ -232,10 +238,10 @@ class AppModel(val graph: Graph) : ViewModel() {
     private fun problem(e: ApiException) {
         when {
             e.code == "CART_LOCKED" && saved.liveHandoff != null -> go(Screen.SENT, e.message)
+            e.code == "ALREADY_PAID" -> alreadyPaid(e.message)
             e.code == "CART_LOCKED" || screen == Screen.HANDOFF && e.code in CART_PROBLEMS -> go(Screen.CART, e.message)
             e.code == "STORE_CLOSED" -> openShops(e.message)
             e.code == "PAYMENT_IN_PROGRESS" && awaitPayment() -> Unit
-            e.code == "ALREADY_PAID" -> alreadyPaid(e.message)
             // 끝난 인계의 매장을 못 열었다. 보일 것이 없는 화면에 남지 않는다
             screen == Screen.SENT && saved.handoff == null -> openShops(e.message)
             else -> said = e.message
@@ -263,7 +269,7 @@ class AppModel(val graph: Graph) : ViewModel() {
         val s = saved
         val ready = s.making.find { it.status == OrderStatus.READY }
         val registering = cardFlow.waiting != null
-        val unfinished = s.visits[s.store?.storeId]?.takeIf { it.cart.lines.isNotEmpty() && (registering || !icon) }
+        val unfinished = s.visits[s.store?.storeId]?.takeIf { it.lines.isNotEmpty() && (registering || !icon) }
         when {
             s.liveHandoff != null -> go(Screen.SENT)
             awaitPayment() -> Unit
@@ -443,7 +449,10 @@ class AppModel(val graph: Graph) : ViewModel() {
     fun order() {
         val v = visit ?: return
         when {
-            v.cart.lines.any { it.soldOut } -> said = "다 팔린 것을 먼저 바꾸거나 빼 주세요."
+            v.lines.any { it.soldOut } -> {
+                val sells = v.lines.all { catalog?.item(it.itemId)?.active == true }
+                said = if (sells) "다 팔린 것을 먼저 바꾸거나 빼 주세요." else "이제 팔지 않는 메뉴를 먼저 빼 주세요."
+            }
             v.returned && v.cart.fulfillment != null -> go(Screen.PAY)
             else -> go(Screen.WHERE)
         }
@@ -546,7 +555,7 @@ class AppModel(val graph: Graph) : ViewModel() {
                             touch = touch?.copy(code = it?.qrText, codeLost = it == null, codeAt = it?.askedAt ?: 0)
                         }
                     } catch (e: ApiException) {
-                        if (e.code != "CART_LOCKED") go(Screen.CART, e.message)
+                        if (e.code == "ALREADY_PAID") problem(e) else if (e.code != "CART_LOCKED") go(Screen.CART, e.message)
                     }
                 }
             }
@@ -654,7 +663,7 @@ class AppModel(val graph: Graph) : ViewModel() {
     private fun handoffChanged(handoff: Handoff?) {
         if (handoff == null) {
             // 서버에 이제 없는 인계다
-            if (screen == Screen.SENT && !working) if (visit?.cart?.lines.isNullOrEmpty()) alreadyPaid(null) else go(Screen.CART)
+            if (screen == Screen.SENT && !working) if (visit?.lines.isNullOrEmpty()) alreadyPaid(null) else go(Screen.CART)
             return
         }
         val from = handoff.storeId

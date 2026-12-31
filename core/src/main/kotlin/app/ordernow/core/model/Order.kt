@@ -204,5 +204,7 @@ data class LineDiff(
     val lineId: String? = null,
     val itemId: String,
     val reason: String,
+    val beforeWon: Int = 0,
+    val afterWon: Int? = null,
     val groupId: String? = null,
 )

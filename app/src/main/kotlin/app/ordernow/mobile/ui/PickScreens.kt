@@ -151,7 +151,7 @@ fun HomeScreen(m: AppModel, saved: Saved) {
     val menu = m.catalog ?: return
     val visit = saved.visits[menu.storeId]
     val sold by m.orders.soldOut.collectAsState()
-    val count = visit?.cart?.itemCount ?: 0
+    val count = visit?.count ?: 0
     val given = saved.liveHandoff?.takeIf { it.storeId == menu.storeId }
     val past = m.past.isNotEmpty()
     val again = past && count == 0 && given == null
@@ -268,8 +268,8 @@ private fun NumberRow(key: Any, strong: String, text: String, ready: Boolean = f
 
 @Composable
 private fun CartBar(m: AppModel, saved: Saved, storeId: String) {
-    val cart = saved.visits[storeId]?.cart ?: return
-    Big("담은 메뉴 ${cart.itemCount}개", end = won(cart.totalWon)) { m.go(Screen.CART) }
+    val visit = saved.visits[storeId] ?: return
+    Big("담은 메뉴 ${visit.count}개", end = won(visit.cart.totalWon)) { m.go(Screen.CART) }
 }
 
 /* ── 메뉴 목록 ── */
@@ -280,17 +280,17 @@ fun ListScreen(m: AppModel, saved: Saved) {
     val kind = menu.categories.find { it.categoryId == m.categoryId } ?: return
     val soldOut by m.orders.soldOut.collectAsState()
     val sold = soldOut[menu.storeId].orEmpty()
-    val cart = saved.visits[menu.storeId]?.cart
+    val visit = saved.visits[menu.storeId]
     val items = kind.itemIds.mapNotNull(menu::item).filter { it.active }
     val given = saved.liveHandoff?.storeId == menu.storeId
-    Page(m.message, dock = if ((cart?.itemCount ?: 0) > 0 && !given) ({ CartBar(m, saved, menu.storeId) }) else null) {
+    Page(m.message, dock = if ((visit?.count ?: 0) > 0 && !given) ({ CartBar(m, saved, menu.storeId) }) else null) {
         Back { m.go(Screen.HOME) }
         Heading(kind.easyName, above = "${menu.name} ${menu.branch}")
         Tell(m)
         Rows {
             items.forEachIndexed { i, item ->
                 val gone = "item:${item.itemId}" in sold
-                val inCart = cart?.lines.orEmpty().filter { it.itemId == item.itemId }.sumOf { it.quantity }
+                val inCart = visit?.lines.orEmpty().filter { it.itemId == item.itemId }.sumOf { it.quantity }
                 val facts = listOf(item.heat, item.otherTemperature, if (inCart > 0) "${inCart}개 담음" else "").filter { it.isNotEmpty() }.joinToString(" · ")
                 ListRow(
                     item.itemId, remember(menu, item) { menu.photoLayers(item, item.defaultOptions) }, item.easyName, item.oldName,
@@ -365,12 +365,14 @@ private fun Choices(group: OptionGroup, picked: List<String>, sold: Set<String>,
 @Composable
 private fun Choice(group: OptionGroup, option: Option, on: Boolean, sold: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
-    val lit = on && !sold
+    // 고른 뒤에 다 팔린 추가는 눌러서 뺄 수 있게 고른 모양으로 둔다
+    val drop = on && sold && !group.single
+    val lit = on && !sold || drop
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (lit) Soft else Color.White).border(2.dp, if (lit) Act else Edge, shape)
-            .press("${group.groupId}:${option.optionId}", !sold, if (group.single) Role.RadioButton else Role.Checkbox, onClick)
+            .press("${group.groupId}:${option.optionId}", !sold || drop, if (group.single) Role.RadioButton else Role.Checkbox, onClick)
             .semantics { if (group.single) selected = lit else toggleableState = ToggleableState(lit) }
-            .alpha(if (sold) 0.55f else 1f).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 16.dp),
+            .alpha(if (sold && !drop) 0.55f else 1f).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 16.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
@@ -378,7 +380,7 @@ private fun Choice(group: OptionGroup, option: Option, on: Boolean, sold: Boolea
             {
                 Column {
                     Words(option.easyName, Type(19f))
-                    val note = if (sold) "다 팔렸어요" else option.noteLine()
+                    val note = if (drop) "다 팔렸어요. 눌러서 빼 주세요" else if (sold) "다 팔렸어요" else option.noteLine()
                     if (note.isNotEmpty()) Words(note, if (sold) Small.copy(weight = 800) else Small, Modifier.padding(top = 3.dp), if (sold) SoldRed else SubInk)
                 }
             },
