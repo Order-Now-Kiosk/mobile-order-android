@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "mobile-order-android"
-include(":core", ":widget")
+include(":app", ":core", ":widget")

@@ -1,6 +1,9 @@
 package app.ordernow.core.place
 
 import app.ordernow.core.model.StoreSummary
+import java.time.OffsetDateTime
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 
 /** 지금 있는 곳. 매장을 찾는 데만 쓰고 어디에도 저장하지 않는다 */
 data class Place(val lat: Double, val lng: Double, val accuracyM: Float)
@@ -21,3 +24,15 @@ fun nearestStore(stores: List<StoreSummary>, accuracyM: Float): StoreSummary? {
 val StoreSummary.atStore get() = distanceM == null || distanceM <= AT_STORE_M
 
 fun walk(distanceM: Int) = "걸어서 ${maxOf(1, (distanceM + WALK_M_PER_MIN - 1) / WALK_M_PER_MIN)}분"
+
+/** 쉬는 매장에 적는 말. 여는 때를 알면 함께 적는다 */
+fun StoreSummary.closedNote(now: ZonedDateTime): String {
+    val at = nextOpenAt?.let { OffsetDateTime.parse(it).atZoneSameInstant(now.zone) } ?: return "지금은 쉬고 있어요"
+    val day = when (ChronoUnit.DAYS.between(now.toLocalDate(), at.toLocalDate())) {
+        0L -> ""
+        1L -> "내일 "
+        else -> "${at.monthValue}월 ${at.dayOfMonth}일 "
+    }
+    val hour = (if (at.hour < 12) "오전 " else "오후 ") + "${(at.hour + 11) % 12 + 1}시"
+    return day + hour + (if (at.minute == 0) "에 열어요" else " ${at.minute}분에 열어요")
+}

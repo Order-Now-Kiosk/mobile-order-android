@@ -1,6 +1,7 @@
 package app.ordernow.core.order
 
 import app.ordernow.core.MemoryBox
+import app.ordernow.core.MemoryShelf
 import app.ordernow.core.MemoryVault
 import app.ordernow.core.dummy.Connector
 import app.ordernow.core.model.CartLine
@@ -75,7 +76,7 @@ class DummyServerTest {
     private fun open() {
         val client = ApiClient({ connector.connect() }, vault, "1.0.0", newId("ins"))
         api = Contract(client)
-        orders = OrderRepository(api, EventStream(client), box) { notices += it }
+        orders = OrderRepository(api, EventStream(client), box, MemoryShelf()) { notices += it }
     }
 
     @After
@@ -203,6 +204,17 @@ class DummyServerTest {
         orders.setQuantity("coffee", line, +1)
         assertEquals(2, visit.cart.lines.single().quantity)
         assertEquals(Fulfillment.TAKEOUT, visit.cart.fulfillment)
+    }
+
+    @Test
+    fun `끊긴 채로 켜도 담은 메뉴가 보인다`() = flow {
+        enter()
+        orders.add("coffee", listOf(AME))
+        val store = visit.store
+        open()
+        helpers.first().destroyForcibly().waitFor()
+        orders.enter(store)
+        assertEquals(1, visit.cart.itemCount)
     }
 
     @Test

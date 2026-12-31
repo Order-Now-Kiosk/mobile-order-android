@@ -88,9 +88,6 @@ data class Catalog(
     val groups: List<OptionGroup>,
     val items: List<Item>,
     val photos: List<Photo>,
-    val stock: List<Stock> = emptyList(),
 ) {
     fun item(id: String) = items.find { it.itemId == id }
-
-    val soldOut: Set<String> get() = stock.filter { it.soldOut }.map { it.targetKey }.toSet()
 }

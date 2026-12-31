@@ -23,9 +23,7 @@ import app.ordernow.core.place.Place
 import java.net.URLEncoder
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -92,7 +90,8 @@ class Contract(private val client: ApiClient) {
         put("atStore", atStore)
     }
 
-    suspend fun getCatalog(storeId: String, version: Int): Catalog = get("/v1/stores/$storeId/catalog?version=$version")
+    suspend fun getCatalog(storeId: String, version: Int?): Catalog =
+        get("/v1/stores/$storeId/catalog" + if (version == null) "" else "?version=$version")
 
     @Serializable
     private data class StockList(val stock: List<Stock>)
@@ -203,10 +202,10 @@ class Contract(private val client: ApiClient) {
 
     suspend fun getCardRegistration(registrationId: String): CardRegistration = get("/v1/me/payment-methods/registrations/$registrationId")
 
-    suspend fun putInstallation(installationId: String, version: String, pushToken: String?, notificationsEnabled: Boolean) {
+    suspend fun putInstallation(installationId: String, version: String, pushToken: String, notificationsEnabled: Boolean) {
         client.send("PUT", "/v1/me/installations/$installationId", buildJsonObject {
             put("platform", "ANDROID")
-            put("pushToken", pushToken?.let(::JsonPrimitive) ?: JsonNull)
+            put("pushToken", pushToken)
             put("notificationsEnabled", notificationsEnabled)
             put("appVersion", version)
         })

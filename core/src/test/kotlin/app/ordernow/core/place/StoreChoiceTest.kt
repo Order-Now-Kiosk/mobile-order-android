@@ -1,6 +1,8 @@
 package app.ordernow.core.place
 
+import app.ordernow.core.model.StoreSummary
 import app.ordernow.core.store
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,5 +38,15 @@ class StoreChoiceTest {
         assertEquals("걸어서 1분", walk(0))
         assertEquals("걸어서 1분", walk(67))
         assertEquals("걸어서 2분", walk(68))
+    }
+
+    @Test
+    fun `쉬는 매장은 언제 여는지 적는다`() {
+        val now = ZonedDateTime.parse("2026-01-31T22:00:00+09:00[Asia/Seoul]")
+        fun note(at: String?) = StoreSummary("coffee", "모은커피", "시청점", open = false, nextOpenAt = at).closedNote(now)
+        assertEquals("지금은 쉬고 있어요", note(null))
+        assertEquals("오후 11시 30분에 열어요", note("2026-01-31T14:30:00Z"))
+        assertEquals("내일 오전 8시에 열어요", note("2026-02-01T08:00:00+09:00"))
+        assertEquals("2월 3일 오후 12시에 열어요", note("2026-02-03T12:00:00+09:00"))
     }
 }

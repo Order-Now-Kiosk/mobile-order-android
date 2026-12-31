@@ -2,6 +2,7 @@ package app.ordernow.core
 
 import app.ordernow.core.model.Cart
 import app.ordernow.core.model.CartLine
+import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.Handoff
 import app.ordernow.core.model.HandoffStatus
@@ -20,6 +21,7 @@ import app.ordernow.core.net.SocketListener
 import app.ordernow.core.net.TokenVault
 import app.ordernow.core.net.Transport
 import app.ordernow.core.net.json
+import app.ordernow.core.order.CatalogBox
 import app.ordernow.core.order.Saved
 import app.ordernow.core.order.SavedBox
 
@@ -34,6 +36,14 @@ class MemoryBox(var saved: Saved? = null) : SavedBox {
     override fun load() = saved
     override fun save(saved: Saved) {
         this.saved = saved
+    }
+}
+
+class MemoryShelf : CatalogBox {
+    private val kept = mutableMapOf<Pair<String, Int>, Catalog>()
+    override fun load(storeId: String, version: Int) = kept[storeId to version]
+    override fun save(catalog: Catalog) {
+        kept[catalog.storeId to catalog.catalogVersion] = catalog
     }
 }
 

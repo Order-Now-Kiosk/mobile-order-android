@@ -1,6 +1,7 @@
 package app.ordernow.core.order
 
 import app.ordernow.core.menu.optionsKey
+import app.ordernow.core.menu.photoLayers
 import app.ordernow.core.model.Cart
 import app.ordernow.core.model.CartLine
 import app.ordernow.core.model.Catalog
@@ -11,6 +12,7 @@ import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
+import app.ordernow.core.model.Photo
 import app.ordernow.core.model.Selection
 import app.ordernow.core.model.StoreSummary
 import app.ordernow.core.net.ApiException
@@ -42,6 +44,12 @@ interface SavedBox {
     fun save(saved: Saved)
 }
 
+/** 메뉴판을 넣어 두는 곳. 버전이 붙은 메뉴판은 바뀌지 않는다 */
+interface CatalogBox {
+    fun load(storeId: String, version: Int): Catalog?
+    fun save(catalog: Catalog)
+}
+
 private const val POLL_MS = 2_000L
 private const val ADD_LIMIT = 10
 private val WAITING = setOf(PaymentStatus.PROCESSING, PaymentStatus.UNKNOWN)
@@ -51,6 +59,7 @@ class OrderRepository(
     private val api: Contract,
     private val events: EventStream,
     private val box: SavedBox,
+    private val shelf: CatalogBox,
     private val onNotice: (Notice) -> Unit,
 ) {
     private val state = MutableStateFlow(box.load() ?: Saved())
@@ -76,24 +85,36 @@ class OrderRepository(
 
     /* ── 매장과 메뉴 ── */
 
-    /** 이 매장에서 고르기 시작한다. 담아 둔 것이 있으면 이어 간다 */
+    /** 이 매장에서 고르기 시작한다. 담아 둔 것이 있으면 이어 간다. 끊겨 있으면 앱이 기억하는 대로 보인다 */
     suspend fun enter(store: StoreSummary) {
         val here = store.copy(distanceM = null)
-        turn.withLock {
-            val known = state.value.visits[store.storeId]
-            val visit = known?.let { v -> reload(v) } ?: open(here, atStore = store.atStore)
-            update { it.copy(store = here, visits = it.visits + (here.storeId to visit)) }
+        val known = state.value.visits[store.storeId]
+        try {
+            turn.withLock {
+                val visit = known?.let { v -> reload(v) } ?: open(here, atStore = store.atStore)
+                update { it.copy(store = here, visits = it.visits + (here.storeId to visit)) }
+            }
+            refreshStock(store.storeId)
+        } catch (e: ApiException) {
+            if (known == null || !e.temporary) throw e
+            update { it.copy(store = here) }
         }
-        refreshStock(store.storeId)
     }
 
     suspend fun catalog(storeId: String): Catalog {
         val version = state.value.visits.getValue(storeId).session.catalogVersion
         return catalogs[storeId]?.takeIf { it.catalogVersion == version }
-            ?: api.getCatalog(storeId, version).also {
-                catalogs[storeId] = it
-                sold.update { all -> all + (storeId to it.soldOut) }
-            }
+            ?: (shelf.load(storeId, version) ?: api.getCatalog(storeId, version).also(shelf::save)).also { catalogs[storeId] = it }
+    }
+
+    /** 들어가 보지 않은 매장의 지금 메뉴판. 목록의 사진이나 지난 주문의 이름에 쓴다 */
+    suspend fun glance(storeId: String): Catalog = catalogs[storeId] ?: api.getCatalog(storeId, version = null)
+
+    /** 매장 목록에 보일 사진. 첫 종류의 첫 메뉴다 */
+    suspend fun cover(storeId: String): List<Photo> {
+        val catalog = glance(storeId)
+        val item = catalog.kinds.firstOrNull()?.itemIds?.firstOrNull()?.let(catalog::item) ?: return emptyList()
+        return catalog.photoLayers(item, item.defaultOptions)
     }
 
     suspend fun refreshStock(storeId: String) {

@@ -71,3 +71,9 @@ val Item.otherTemperature: String
 /** 고르는 것에 따라 값이 올라가면 ‘부터’를 붙인다 */
 fun Catalog.pricedFrom(item: Item, options: Options = emptyMap()) =
     visibleGroups(item, options).any { g -> g.min > 0 && options[g.groupId].isNullOrEmpty() && g.options.any { it.priceDeltaWon > 0 } }
+
+/** 담은 한 줄의 이름과 고른 것. 메뉴판이 아직 없으면 서버가 적어 준 말을 쓴다 */
+fun Catalog?.words(itemId: String, options: Options, easyName: String, labels: List<String>, serving: Boolean): Pair<String, String> {
+    val item = this?.item(itemId) ?: return easyName to labels.joinToString(" · ")
+    return title(item, options) to describe(item, options, serving = serving)
+}
