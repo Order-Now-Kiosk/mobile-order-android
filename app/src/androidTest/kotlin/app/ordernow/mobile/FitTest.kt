@@ -23,7 +23,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.HandoffWay
+import app.ordernow.core.model.LineDiff
 import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.model.Refund
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.order.kinds
 import app.ordernow.core.order.popular
 import app.ordernow.mobile.ui.App
@@ -83,6 +86,9 @@ class FitTest {
             go(Screen.HOME) { m.back() }
             go(Screen.CART) { m.put(m.past.firstOrNull() ?: menu.popular(emptySet())!!) }
             check("${store.name} 담은 메뉴")
+            lose(store.storeId, true)
+            check("${store.name} 못 담은 줄")
+            lose(store.storeId, false)
         }
 
         go(Screen.WHERE) { m.order() }
@@ -100,7 +106,35 @@ class FitTest {
         rule.runOnUiThread { m.showReceipt() }
         until { m.receipt != null }
         check("번호와 영수증")
+        refund()
+        check("돈이 안 돌아온 주문")
+        go(Screen.CARD) { m.signIn() }
+        check("풀린 로그인")
         assertEquals("", problems.joinToString("\n"))
+    }
+
+    /** 담은 줄의 값이 바뀌고, 같은 줄이 하나 더 있는데 이제 못 담는다 */
+    private fun lose(storeId: String, on: Boolean) = rule.runOnUiThread {
+        graph.orders.update { s ->
+            s.withVisit(storeId) { v ->
+                val line = v.cart.lines.first()
+                if (!on) v.copy(lost = emptyList(), diffs = emptyList())
+                else v.copy(
+                    lost = listOf(line.copy(lineId = "lin_lost", itemId = "gone", soldOut = true)),
+                    diffs = listOf(LineDiff(line.lineId, line.itemId, "PRICE_CHANGED", 12_000, line.lineAmountWon)),
+                )
+            }
+        }
+    }
+
+    /** 서버에 없는 주문이라 물어보지 않게 결제한 때를 비운다 */
+    private fun refund() {
+        val order = graph.orders.saved.value.orders.first { it.orderId == m.ticketId }
+            .copy(orderId = "ord_refund", status = OrderStatus.CANCELLED, paidAt = null, refund = Refund("ref_1", 12_000, RefundStatus.FAILED))
+        rule.runOnUiThread {
+            graph.orders.update { it.copy(orders = it.orders + order) }
+            m.openTicket(order.orderId)
+        }
     }
 
     /** 처음 깐 앱이면 휴대폰 번호부터, 카드가 있으면 고르는 화면부터 나온다 */
