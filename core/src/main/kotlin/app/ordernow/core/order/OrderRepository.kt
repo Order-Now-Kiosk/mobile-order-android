@@ -1,0 +1,395 @@
+package app.ordernow.core.order
+
+import app.ordernow.core.menu.optionsKey
+import app.ordernow.core.model.Cart
+import app.ordernow.core.model.CartLine
+import app.ordernow.core.model.Catalog
+import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.Handoff
+import app.ordernow.core.model.HandoffCode
+import app.ordernow.core.model.HandoffStatus
+import app.ordernow.core.model.Order
+import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.model.PaymentStatus
+import app.ordernow.core.model.Selection
+import app.ordernow.core.model.StoreSummary
+import app.ordernow.core.net.ApiException
+import app.ordernow.core.net.CartCommand
+import app.ordernow.core.net.Contract
+import app.ordernow.core.net.EventStream
+import app.ordernow.core.net.Live
+import app.ordernow.core.nfc.KioskLink
+import app.ordernow.core.place.atStore
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/** [Saved] 를 넣어 두는 곳 */
+interface SavedBox {
+    fun load(): Saved?
+    fun save(saved: Saved)
+}
+
+private const val POLL_MS = 2_000L
+private const val ADD_LIMIT = 10
+private val WAITING = setOf(PaymentStatus.PROCESSING, PaymentStatus.UNKNOWN)
+
+/** 담기부터 받아 가기까지 앱이 기억하는 것 하나. 화면, 위젯, 알림이 모두 이것을 본다 */
+class OrderRepository(
+    private val api: Contract,
+    private val events: EventStream,
+    private val box: SavedBox,
+    private val onNotice: (Notice) -> Unit,
+) {
+    private val state = MutableStateFlow(box.load() ?: Saved())
+    val saved: StateFlow<Saved> = state.asStateFlow()
+
+    private val sold = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    /** 매장마다 다 팔린 것 */
+    val soldOut: StateFlow<Map<String, Set<String>>> = sold.asStateFlow()
+
+    /** QR코드를 띄워 둔 매장. 키오스크가 읽었는지 듣는다 */
+    private val showingCode = MutableStateFlow<String?>(null)
+    private val catalogs = ConcurrentHashMap<String, Catalog>()
+    private val turn = Mutex()
+    private val writing = Any()
+
+    fun update(change: (Saved) -> Saved) = synchronized(writing) {
+        val next = change(state.value)
+        if (next != state.value) {
+            state.value = next
+            box.save(next)
+        }
+    }
+
+    /* ── 매장과 메뉴 ── */
+
+    /** 이 매장에서 고르기 시작한다. 담아 둔 것이 있으면 이어 간다 */
+    suspend fun enter(store: StoreSummary) {
+        val here = store.copy(distanceM = null)
+        turn.withLock {
+            val known = state.value.visits[store.storeId]
+            val visit = known?.let { v -> reload(v) } ?: open(here, atStore = store.atStore)
+            update { it.copy(store = here, visits = it.visits + (here.storeId to visit)) }
+        }
+        refreshStock(store.storeId)
+    }
+
+    suspend fun catalog(storeId: String): Catalog {
+        val version = state.value.visits.getValue(storeId).session.catalogVersion
+        return catalogs[storeId]?.takeIf { it.catalogVersion == version }
+            ?: api.getCatalog(storeId, version).also {
+                catalogs[storeId] = it
+                sold.update { all -> all + (storeId to it.soldOut) }
+            }
+    }
+
+    suspend fun refreshStock(storeId: String) {
+        val fresh = api.getStock(storeId)
+        sold.update { it + (storeId to fresh) }
+    }
+
+    suspend fun past(storeId: String, catalog: Catalog): List<Pick> {
+        val last = api.recentOrders().find { it.storeId == storeId && it.paid && it.status != OrderStatus.CANCELLED }
+        return pastPicks(api.listUsuals(storeId), last, catalog, sold.value[storeId].orEmpty())
+    }
+
+    /* ── 담기 ── */
+
+    suspend fun add(storeId: String, lines: List<Selection>) = change(storeId) { CartCommand.add(lines) }
+
+    suspend fun setQuantity(storeId: String, line: CartLine, by: Int) =
+        change(storeId) { cart -> cart.same(line).let { CartCommand.setQuantity(it, it.quantity + by) } }
+
+    suspend fun remove(storeId: String, line: CartLine) = change(storeId) { CartCommand.remove(it.same(line)) }
+
+    suspend fun replace(storeId: String, line: CartLine, to: Selection) =
+        change(storeId) { CartCommand.change(it.same(line), to.options, to.quantity) }
+
+    suspend fun setFulfillment(storeId: String, value: Fulfillment) = change(storeId) { CartCommand.setFulfillment(value) }
+
+    /** 한 번에 하나씩, 늘 가장 새로운 장바구니에 대고 한다. 빠르게 여러 번 눌러도 빠지지 않는다 */
+    private suspend fun change(storeId: String, command: (Cart) -> CartCommand) = turn.withLock {
+        dropUnpaid(storeId)
+        val visit = state.value.visits.getValue(storeId)
+        val cart = try {
+            api.changeCart(visit.cart, command(visit.cart))
+        } catch (e: ApiException) {
+            when (e.code) {
+                "SESSION_EXPIRED", "NOT_FOUND" -> {
+                    val fresh = reopen(visit)
+                    api.changeCart(fresh.cart, command(fresh.cart))
+                }
+                "CART_CHANGED", "CART_LOCKED" -> {
+                    catchUpCart(storeId)
+                    throw e
+                }
+                "SOLD_OUT" -> {
+                    refreshStock(storeId)
+                    throw e
+                }
+                else -> throw e
+            }
+        }
+        update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
+    }
+
+    private fun Cart.same(line: CartLine): CartLine =
+        lines.find { it.lineId == line.lineId } ?: lines.find { it.itemId == line.itemId && optionsKey(it.options) == optionsKey(line.options) }
+            ?: throw ApiException("CART_CHANGED")
+
+    private suspend fun dropUnpaid(storeId: String) {
+        val order = state.value.visits[storeId]?.unpaid ?: return
+        try {
+            api.cancelUnpaidOrder(order.orderId)
+        } catch (e: ApiException) {
+            when (e.code) {
+                "ORDER_STATE", "NOT_FOUND" -> Unit
+                "ALREADY_PAID", "PAYMENT_IN_PROGRESS" -> {
+                    refresh(order.orderId)
+                    throw e
+                }
+                else -> throw e
+            }
+        }
+        update { it.withVisit(storeId) { v -> v.copy(unpaid = null, paying = false) } }
+    }
+
+    private suspend fun open(store: StoreSummary, atStore: Boolean, fulfillment: Fulfillment? = null): Visit {
+        val session = api.startSession(store.storeId, fulfillment, atStore)
+        return Visit(store, session, api.getCart(session.cartId), atStore)
+    }
+
+    /** 세션이 끝났으면 새로 만들고 담았던 것을 다시 담는다. 이제 못 파는 것은 빠진다 */
+    private suspend fun reopen(old: Visit): Visit {
+        var visit = open(old.store, old.atStore, old.cart.fulfillment)
+        for (some in old.cart.lines.filter { !it.soldOut }.chunked(ADD_LIMIT)) {
+            visit = visit.copy(cart = api.changeCart(visit.cart, CartCommand.add(some.map { Selection(it.itemId, it.options, it.quantity) })))
+        }
+        update { it.copy(visits = it.visits + (old.store.storeId to visit)) }
+        return visit
+    }
+
+    private suspend fun reload(visit: Visit): Visit = try {
+        visit.copy(cart = api.getCart(visit.cart.cartId))
+    } catch (e: ApiException) {
+        if (e.code != "SESSION_EXPIRED" && e.code != "NOT_FOUND") throw e
+        reopen(visit)
+    }
+
+    /* ── 휴대폰으로 내기 ── */
+
+    /** 돈을 낸다. 결과를 알 때까지 기다리고, 거절되면 PAYMENT_DECLINED 를 던진다 */
+    suspend fun pay(storeId: String, paymentMethodId: String): Order {
+        val order = turn.withLock {
+            val visit = state.value.visits.getValue(storeId)
+            if (visit.paying) return@withLock checkNotNull(visit.unpaid)
+            val order = try {
+                api.createOrder(visit.session.sessionId, visit.cart, visit.cart.fulfillment ?: Fulfillment.DINE_IN)
+            } catch (e: ApiException) {
+                if (e.code in setOf("SOLD_OUT", "QUOTE_CHANGED", "MENU_CHANGED", "CART_CHANGED", "CART_LOCKED")) catchUpCart(storeId)
+                throw e
+            }
+            // 앱이 꺼져도 다시 켰을 때 두 번 내지 않게, 돈이 나갈 요청을 보내기 전에 적어 둔다
+            update { it.withVisit(storeId) { v -> v.copy(unpaid = order, paying = true) } }
+            try {
+                api.startAppPayment(order, paymentMethodId)
+            } catch (e: ApiException) {
+                if (!e.temporary && e.code !in setOf("PROVIDER_ERROR", "PAYMENT_IN_PROGRESS", "ALREADY_PAID")) {
+                    update { it.withVisit(storeId) { v -> v.copy(paying = false) } }
+                    throw e
+                }
+            }
+            order
+        }
+        return awaitPayment(order.orderId)
+    }
+
+    /** 결제 결과를 알 때까지 묻는다. 끊겨 있는 동안에는 기다리고 새로 내지 않는다 */
+    suspend fun awaitPayment(orderId: String): Order {
+        while (true) {
+            val order = try {
+                refresh(orderId)
+            } catch (e: ApiException) {
+                if (!e.temporary) throw e
+                null
+            }
+            when {
+                order == null || order.payment?.status in WAITING -> delay(POLL_MS / 2)
+                order.paid -> return order
+                order.payment == null -> throw ApiException("PAYMENT_NOT_SENT")
+                else -> throw ApiException("PAYMENT_DECLINED")
+            }
+        }
+    }
+
+    /* ── 매장으로 넘기기 ── */
+
+    /** QR코드에 담을 일회용 번호. 메뉴나 금액은 들어 있지 않다 */
+    suspend fun handoffCode(storeId: String): HandoffCode = turn.withLock {
+        dropUnpaid(storeId)
+        val visit = state.value.visits.getValue(storeId)
+        try {
+            api.createHandoffCode(visit.cart, state.value.textLevel)
+        } catch (e: ApiException) {
+            if (e.code in setOf("CART_CHANGED", "CART_LOCKED", "SOLD_OUT", "ALREADY_PAID")) catchUpCart(storeId)
+            throw e
+        }
+    }
+
+    /** 휴대폰을 댄 키오스크로 넘긴다. 두 번 대도 인계는 하나다 */
+    suspend fun handTo(storeId: String, link: KioskLink) {
+        val handoff = turn.withLock {
+            if (state.value.liveHandoff?.storeId == storeId) return
+            dropUnpaid(storeId)
+            api.createHandoff(state.value.visits.getValue(storeId).cart, link, state.value.textLevel)
+        }
+        put(handoff)
+    }
+
+    /** ‘휴대폰에서 메뉴 고치기’. 바로 돌아오지 않으면 키오스크가 단말기를 거둘 때까지 기다린다 */
+    suspend fun takeBack() {
+        val handoff = state.value.liveHandoff ?: return
+        try {
+            put(if (handoff.status == HandoffStatus.PENDING) api.cancelHandoff(handoff.handoffId) else api.releaseHandoff(handoff.handoffId))
+        } catch (e: ApiException) {
+            if (e.code != "HANDOFF_CLOSED" && e.code != "ALREADY_PAID") throw e
+            refreshHandoff(handoff.handoffId)
+        }
+    }
+
+    fun showCode(storeId: String?) {
+        showingCode.value = storeId
+    }
+
+    /* ── 소식 ── */
+
+    /** 끝나지 않은 주문이나 인계가 있는 동안 듣는다. 앱이 앞에 있거나 알림을 맡은 서비스가 돌 때 부른다 */
+    suspend fun follow() {
+        combine(state, showingCode) { s, code -> s.waitingStores + setOfNotNull(code) }.distinctUntilChanged().collectLatest { stores ->
+            coroutineScope { stores.forEach { launch { listen(it) } } }
+        }
+    }
+
+    private suspend fun listen(storeId: String) = coroutineScope {
+        val connected = MutableStateFlow(false)
+        launch {
+            events.watch(storeId).collect { live ->
+                connected.value = live != Live.Lost
+                when (live) {
+                    Live.Connected -> tryOrSkip { catchUp(storeId) }
+                    Live.Lost -> Unit
+                    is Live.Event -> tryOrSkip { heard(storeId, live) }
+                }
+            }
+        }
+        while (true) {
+            delay(POLL_MS)
+            if (!connected.value) tryOrSkip { catchUp(storeId) }
+        }
+    }
+
+    private suspend fun heard(storeId: String, event: Live.Event) {
+        when {
+            event.type.startsWith("order.") || event.type == "payment.changed" || event.type == "refund.changed" -> {
+                val orderId = event.data["orderId"]?.jsonPrimitive?.contentOrNull ?: event.entityId
+                val mine = state.value.orders.any { it.orderId == orderId }
+                refresh(orderId)
+                // 넘긴 메뉴로 키오스크가 방금 만든 주문이면 인계도 다시 읽어야 이어진다
+                state.value.liveHandoff?.takeIf { !mine && it.storeId == storeId && it.currentOrderId != orderId }?.let { refreshHandoff(it.handoffId) }
+            }
+            event.type == "handoff.changed" -> refreshHandoff(event.entityId)
+            event.type == "stock.changed" -> refreshStock(storeId)
+        }
+    }
+
+    /** 놓친 것이 없게 이 매장의 끝나지 않은 일을 모두 다시 읽는다 */
+    private suspend fun catchUp(storeId: String) {
+        val s = state.value
+        s.making.filter { it.storeId == storeId }.forEach { refreshOrForget(it.orderId) }
+        s.visits[storeId]?.takeIf { it.paying }?.unpaid?.let { refreshOrForget(it.orderId) }
+        s.liveHandoff?.takeIf { it.storeId == storeId }?.let { refreshHandoff(it.handoffId) }
+        if (showingCode.value == storeId && s.liveHandoff == null) catchUpCart(storeId)
+    }
+
+    private suspend fun catchUpCart(storeId: String) {
+        val visit = state.value.visits[storeId] ?: return
+        val cart = api.getCart(visit.cart.cartId)
+        update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
+        cart.lockedByHandoffId?.let { refreshHandoff(it) }
+    }
+
+    /** 앱을 열 때. 다른 데서 끝난 주문을 맞춘다 */
+    suspend fun sync() {
+        val active = api.activeOrders()
+        active.forEach { put(it) }
+        val known = active.map { it.orderId }.toSet()
+        state.value.waitingStores.forEach { catchUp(it) }
+        state.value.making.filter { it.orderId !in known }.forEach { refreshOrForget(it.orderId) }
+    }
+
+    suspend fun refresh(orderId: String): Order = api.getOrder(orderId).also { put(it) }
+
+    suspend fun receipt(orderId: String) = api.getReceipt(orderId)
+
+    private suspend fun refreshOrForget(orderId: String) {
+        try {
+            refresh(orderId)
+        } catch (e: ApiException) {
+            if (e.code != "NOT_FOUND") throw e
+            forget(orderId)
+        }
+    }
+
+    /** 앱에서 지운다. 취소된 주문을 손님이 보았거나, 서버에 이제 없는 주문이다 */
+    fun forget(orderId: String) = update { s ->
+        s.copy(
+            orders = s.orders.filter { it.orderId != orderId },
+            visits = s.visits.mapValues { (_, v) -> if (v.unpaid?.orderId == orderId) v.copy(unpaid = null, paying = false) else v },
+        )
+    }
+
+    private suspend fun refreshHandoff(handoffId: String) {
+        val fresh = try {
+            api.getHandoff(handoffId)
+        } catch (e: ApiException) {
+            if (e.code != "NOT_FOUND") throw e
+            null
+        }
+        if (fresh == null) update { it.copy(handoff = null, handoffOrder = null) } else put(fresh)
+    }
+
+    /** 인계와 그 주문을 한 번에 바꾼다. 나눠 바꾸면 ‘끝난 인계’와 ‘아직 없는 주문’ 사이에서 듣기가 멈춘다 */
+    private suspend fun put(handoff: Handoff) {
+        val order = handoff.currentOrderId?.let { api.getOrder(it) }
+        put(order) { it.withHandoff(handoff) }
+    }
+
+    private fun put(order: Order?, first: (Saved) -> Saved = { it }) {
+        var notice: Notice? = null
+        update { s ->
+            if (order != null) notice = noticeOf(s.orders.find { it.orderId == order.orderId }, order)
+            first(s).let { if (order == null) it else it.withOrder(order) }
+        }
+        notice?.let(onNotice)
+    }
+
+    /** 뒤에서 도는 확인은 실패해도 조용히 다음 번에 다시 한다 */
+    private suspend fun tryOrSkip(block: suspend () -> Unit) = try {
+        block()
+    } catch (e: ApiException) {
+        Unit
+    }
+}

@@ -1,0 +1,23 @@
+# 만들어지는 것
+.gradle/
+.kotlin/
+build/
+captures/
+*.apk
+*.aab
+
+# 내 컴퓨터에만 있는 것
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 비밀: 서명 키와 FCM 설정 파일은 공개 저장소에 올리지 않는다
+*.jks
+*.keystore
+*.p12
+keystore.properties
+google-services.json
+
+# 화면을 찍어 견준 그림
+/shots/
