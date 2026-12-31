@@ -14,10 +14,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private const val WAITING_ID = 2
 private const val LONGEST_MS = 60 * 60_000L
+private const val REST_MS = 5_000L
 
 /**
  * FCM 이 없을 때, 화면을 끄거나 다른 앱을 봐도 ‘나왔어요’를 놓치지 않게 주문이 끝날 때까지 소식을 듣는다.
@@ -29,6 +32,8 @@ class WaitService : Service() {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ordernow:wait")
     }
 
+    private var lastStart = 0
+
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
@@ -38,14 +43,20 @@ class WaitService : Service() {
         awake.acquire(LONGEST_MS)
         graph.listeners.value += this
         scope.launch {
-            orders.saved.collect { saved ->
-                if (saved.waitingStores.isEmpty()) stopSelf()
-                else ServiceCompat.startForeground(this@WaitService, WAITING_ID, graph.notifier.waiting(saved), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            orders.saved.collectLatest { saved ->
+                if (saved.waitingStores.isEmpty()) {
+                    // 결제 앞뒤로 잠깐 비는 때가 있다. 그때 멈추면 다시 시작할 까닭을 놓친다
+                    delay(REST_MS)
+                    stopSelf(lastStart)
+                } else ServiceCompat.startForeground(this@WaitService, WAITING_ID, graph.notifier.waiting(saved), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             }
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
+        return START_STICKY
+    }
 
     /** 하루에 쓸 수 있는 시간을 다 썼다. 앱을 다시 열면 이어 듣는다 */
     override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()

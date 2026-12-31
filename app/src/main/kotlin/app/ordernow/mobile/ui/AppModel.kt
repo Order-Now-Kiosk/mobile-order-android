@@ -30,6 +30,7 @@ import app.ordernow.core.net.ApiException
 import app.ordernow.core.nfc.KioskLink
 import app.ordernow.core.nfc.Transceiver
 import app.ordernow.core.nfc.Type4Reader
+import app.ordernow.core.order.CART_PROBLEMS
 import app.ordernow.core.order.Pick
 import app.ordernow.core.order.Visit
 import app.ordernow.core.order.freshCodes
@@ -193,9 +194,10 @@ class AppModel(val graph: Graph) : ViewModel() {
     }
 
     private fun problem(e: ApiException) {
-        when (e.code) {
-            "CART_LOCKED" -> go(if (saved.liveHandoff != null) Screen.SENT else Screen.CART, e.message)
-            "STORE_CLOSED" -> openShops(e.message)
+        when {
+            e.code == "CART_LOCKED" && saved.liveHandoff != null -> go(Screen.SENT, e.message)
+            e.code == "CART_LOCKED" || screen == Screen.HANDOFF && e.code in CART_PROBLEMS -> go(Screen.CART, e.message)
+            e.code == "STORE_CLOSED" -> openShops(e.message)
             else -> said = e.message
         }
     }
@@ -207,11 +209,13 @@ class AppModel(val graph: Graph) : ViewModel() {
         started = true
         val s = saved
         val ready = s.making.find { it.status == OrderStatus.READY }
-        val unfinished = s.visits.values.find { it.paying } ?: s.visits[s.store?.storeId]?.takeIf { it.cart.lines.isNotEmpty() }
+        val paying = s.visits.values.find { it.paying }
+        val unfinished = s.visits[s.store?.storeId]?.takeIf { it.cart.lines.isNotEmpty() }
         when {
             // 끝난 인계의 화면을 이미 열었다
             working || screen != Screen.SHOP && screen != Screen.SENT -> Unit
             s.liveHandoff != null -> go(Screen.SENT)
+            paying != null -> work { enter(paying.store) }
             ready != null || s.making.isNotEmpty() -> openTicket((ready ?: s.making.last()).orderId)
             unfinished != null -> work { enter(unfinished.store, if (cardFlow.waiting == null) Screen.HOME else Screen.CARD) }
             else -> openShops()
@@ -266,6 +270,13 @@ class AppModel(val graph: Graph) : ViewModel() {
     fun openStore(store: StoreSummary) = act { enter(store) }
 
     private suspend fun enter(store: StoreSummary, then: Screen = Screen.HOME, say: String? = null) {
+        // 앞에서 보낸 결제의 결과부터 안다
+        val unpaid = saved.visits[store.storeId]?.takeIf { it.paying }?.unpaid
+        if (unpaid != null) {
+            storeId = store.storeId
+            go(Screen.SURE)
+            return settle { orders.awaitPayment(unpaid.orderId).orderId }
+        }
         orders.enter(store)
         val menu = orders.catalog(store.storeId)
         menus[store.storeId] = menu
@@ -274,12 +285,7 @@ class AppModel(val graph: Graph) : ViewModel() {
         // 지난 메뉴까지 받고 화면을 연다. 보고 있는 화면이 뒤늦게 밀리지 않는다
         past = emptyList()
         quietly { past = orders.past(store.storeId, menu) }
-        if (visit?.paying == true) {
-            go(Screen.SURE)
-            finishPayment()
-        } else {
-            go(then, say)
-        }
+        go(then, say)
     }
 
     /** 안 되어도 손님이 할 일을 막지 않는 것 */
@@ -418,20 +424,17 @@ class AppModel(val graph: Graph) : ViewModel() {
         act { settle { orders.pay(id, card).orderId } }
     }
 
-    /** 앞에서 보낸 결제의 결과를 기다린다. 새로 내지 않는다 */
-    private suspend fun finishPayment() {
-        val order = visit?.unpaid ?: return
-        settle { orders.awaitPayment(order.orderId).orderId }
-    }
-
+    /** 낸 결과를 기다려 번호로 가거나, 안 됐으면 까닭과 함께 돌아간다 */
     private suspend fun settle(wait: suspend () -> String) = try {
         val orderId = wait()
         declined = false
         openTicket(orderId)
     } catch (e: ApiException) {
         declined = e.code == "PAYMENT_DECLINED"
-        val changed = e.code in setOf("SOLD_OUT", "QUOTE_CHANGED", "MENU_CHANGED", "CART_CHANGED")
-        go(if (changed) Screen.CART else Screen.PAY, e.message)
+        val to = if (e.code in CART_PROBLEMS) Screen.CART else Screen.PAY
+        val store = visit?.store
+        // 앱을 껐다 켜서 결제만 확인했으면 메뉴판이 아직 없다
+        if (catalog == null && store != null) enter(store, to, e.message) else go(to, e.message)
     }
 
     /* ── 매장으로 넘기기 ── */
@@ -624,7 +627,7 @@ class AppModel(val graph: Graph) : ViewModel() {
             Screen.WHERE -> go(Screen.CART)
             Screen.PAY -> go(Screen.WHERE)
             Screen.CARD, Screen.HANDOFF -> go(Screen.PAY)
-            Screen.SURE -> if (visit?.paying != true) go(Screen.PAY)
+            Screen.SURE -> if (visit?.paying == false) go(Screen.PAY)
         }
     }
 }

@@ -52,6 +52,8 @@ interface CatalogBox {
 
 private const val POLL_MS = 2_000L
 private const val ADD_LIMIT = 10
+/** 담은 메뉴를 다시 봐야 풀리는 오류 */
+val CART_PROBLEMS = setOf("SOLD_OUT", "QUOTE_CHANGED", "MENU_CHANGED", "CART_CHANGED", "CART_LOCKED", "ALREADY_PAID")
 private val WAITING = setOf(PaymentStatus.PROCESSING, PaymentStatus.UNKNOWN)
 
 /** 담기부터 받아 가기까지 앱이 기억하는 것 하나. 화면, 위젯, 알림이 모두 이것을 본다 */
@@ -102,7 +104,7 @@ class OrderRepository(
     }
 
     suspend fun catalog(storeId: String): Catalog {
-        val version = state.value.visits.getValue(storeId).session.catalogVersion
+        val version = visit(storeId).session.catalogVersion
         return catalogs[storeId]?.takeIf { it.catalogVersion == version }
             ?: (shelf.load(storeId, version) ?: api.getCatalog(storeId, version).also(shelf::save)).also { catalogs[storeId] = it }
     }
@@ -144,7 +146,7 @@ class OrderRepository(
     /** 한 번에 하나씩, 늘 가장 새로운 장바구니에 대고 한다. 빠르게 여러 번 눌러도 빠지지 않는다 */
     private suspend fun change(storeId: String, command: (Cart) -> CartCommand) = turn.withLock {
         dropUnpaid(storeId)
-        val visit = state.value.visits.getValue(storeId)
+        val visit = visit(storeId)
         val cart = try {
             api.changeCart(visit.cart, command(visit.cart))
         } catch (e: ApiException) {
@@ -188,6 +190,12 @@ class OrderRepository(
         update { it.withVisit(storeId) { v -> v.copy(unpaid = null, paying = false) } }
     }
 
+    /** 앞의 메뉴가 그 사이에 결제됐으면 빈 장바구니로 새로 시작한다 */
+    private suspend fun visit(storeId: String): Visit = state.value.visits[storeId] ?: run {
+        val store = state.value.store?.takeIf { it.storeId == storeId } ?: throw ApiException("SESSION_EXPIRED")
+        open(store, store.atStore).also { fresh -> update { it.copy(visits = it.visits + (storeId to fresh)) } }
+    }
+
     private suspend fun open(store: StoreSummary, atStore: Boolean, fulfillment: Fulfillment? = null): Visit {
         val session = api.startSession(store.storeId, fulfillment, atStore)
         return Visit(store, session, api.getCart(session.cartId), atStore)
@@ -215,14 +223,9 @@ class OrderRepository(
     /** 돈을 낸다. 결과를 알 때까지 기다리고, 거절되면 PAYMENT_DECLINED 를 던진다 */
     suspend fun pay(storeId: String, paymentMethodId: String): Order {
         val order = turn.withLock {
-            val visit = state.value.visits.getValue(storeId)
+            val visit = visit(storeId)
             if (visit.paying) return@withLock checkNotNull(visit.unpaid)
-            val order = try {
-                api.createOrder(visit.session.sessionId, visit.cart, visit.cart.fulfillment ?: Fulfillment.DINE_IN)
-            } catch (e: ApiException) {
-                if (e.code in setOf("SOLD_OUT", "QUOTE_CHANGED", "MENU_CHANGED", "CART_CHANGED", "CART_LOCKED")) catchUpCart(storeId)
-                throw e
-            }
+            val order = orCatchUp(storeId) { api.createOrder(visit.session.sessionId, visit.cart, visit.cart.fulfillment ?: Fulfillment.DINE_IN) }
             // 앱이 꺼져도 다시 켰을 때 두 번 내지 않게, 돈이 나갈 요청을 보내기 전에 적어 둔다
             update { it.withVisit(storeId) { v -> v.copy(unpaid = order, paying = true) } }
             try {
@@ -244,6 +247,7 @@ class OrderRepository(
             val order = try {
                 refresh(orderId)
             } catch (e: ApiException) {
+                if (e.code == "NOT_FOUND") forget(orderId)
                 if (!e.temporary) throw e
                 null
             }
@@ -261,13 +265,7 @@ class OrderRepository(
     /** QR코드에 담을 일회용 번호. 메뉴나 금액은 들어 있지 않다 */
     suspend fun handoffCode(storeId: String): HandoffCode = turn.withLock {
         dropUnpaid(storeId)
-        val visit = state.value.visits.getValue(storeId)
-        try {
-            api.createHandoffCode(visit.cart, state.value.textLevel)
-        } catch (e: ApiException) {
-            if (e.code in setOf("CART_CHANGED", "CART_LOCKED", "SOLD_OUT", "ALREADY_PAID")) catchUpCart(storeId)
-            throw e
-        }
+        orCatchUp(storeId) { api.createHandoffCode(visit(storeId).cart, state.value.textLevel) }
     }
 
     /** 휴대폰을 댄 키오스크로 넘긴다. 두 번 대도 인계는 하나다 */
@@ -275,7 +273,7 @@ class OrderRepository(
         val handoff = turn.withLock {
             if (state.value.liveHandoff?.storeId == storeId) return
             dropUnpaid(storeId)
-            api.createHandoff(state.value.visits.getValue(storeId).cart, link, state.value.textLevel)
+            orCatchUp(storeId) { api.createHandoff(visit(storeId).cart, link, state.value.textLevel) }
         }
         put(handoff)
     }
@@ -343,6 +341,15 @@ class OrderRepository(
         s.visits[storeId]?.takeIf { it.paying }?.unpaid?.let { refreshOrForget(it.orderId) }
         s.liveHandoff?.takeIf { it.storeId == storeId }?.let { refreshHandoff(it.handoffId) }
         if (showingCode.value == storeId && s.liveHandoff == null) catchUpCart(storeId)
+    }
+
+    /** 담은 메뉴가 서버와 달라 거절되면 맞춘 다음에 알린다 */
+    private suspend fun <T> orCatchUp(storeId: String, ask: suspend () -> T): T = try {
+        ask()
+    } catch (e: ApiException) {
+        if (e.code in CART_PROBLEMS) catchUpCart(storeId)
+        if (e.code == "SOLD_OUT") refreshStock(storeId)
+        throw e
     }
 
     private suspend fun catchUpCart(storeId: String) {

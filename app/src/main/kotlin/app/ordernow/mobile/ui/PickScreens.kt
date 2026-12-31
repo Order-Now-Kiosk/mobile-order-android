@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -24,7 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -33,8 +35,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -42,7 +47,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import app.ordernow.core.menu.describe
 import app.ordernow.core.menu.heat
 import app.ordernow.core.menu.left
@@ -342,13 +349,14 @@ fun ItemScreen(m: AppModel) {
 @Composable
 private fun Choices(group: OptionGroup, picked: List<String>, sold: Set<String>, need: Need?, onPick: (String) -> Unit) {
     val here = remember { BringIntoViewRequester() }
-    LaunchedEffect(need) { if (need != null) here.bringIntoView() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    // 테두리는 자리를 밀지 않게 묶음 바깥에 그리고, 옮겨 갈 때는 테두리까지 보이게 한다
+    val gap = with(LocalDensity.current) { 10.dp.toPx() }
+    LaunchedEffect(need) { if (need != null) here.bringIntoView(size.toSize().toRect().inflate(gap * 1.5f)) }
     val mark = if (need == null) Modifier else Modifier.drawBehind {
-        // 자리를 밀지 않게 묶음 바깥에 그린다
-        val gap = 10.dp.toPx()
         drawRoundRect(Orange, Offset(-gap, -gap), Size(size.width + gap * 2, size.height + gap * 2), CornerRadius(24.dp.toPx()), Stroke(4.dp.toPx()))
     }
-    Column(Modifier.bringIntoViewRequester(here).then(mark), Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.bringIntoViewRequester(here).onSizeChanged { size = it }.then(mark), Arrangement.spacedBy(10.dp)) {
         Words(group.easyName, Name, Modifier.padding(top = 6.dp).semantics { heading() })
         if (!group.single) Words("여러 개 고를 수 있어요", Small, Modifier.pull(6.dp), SubInk)
         group.options.forEach { Choice(group, it, it.optionId in picked, soldKey(group.groupId, it.optionId) in sold) { onPick(it.optionId) } }

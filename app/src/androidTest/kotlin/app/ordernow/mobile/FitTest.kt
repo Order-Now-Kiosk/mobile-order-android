@@ -61,6 +61,9 @@ class FitTest {
         }
         until { m.shops != null && !m.working }
         check("매장")
+        rule.runOnUiThread { m.searchShops("없는 이름") }
+        until { !m.working }
+        check("못 찾은 매장")
 
         val stores = runBlocking { graph.api.findStores(null, null) }.filter { it.open }
         stores.forEach { store ->

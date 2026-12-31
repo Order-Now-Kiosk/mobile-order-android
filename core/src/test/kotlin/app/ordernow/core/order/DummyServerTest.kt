@@ -188,7 +188,7 @@ class DummyServerTest {
         val bad = checkNotNull(api.listCards()).first { !it.isDefault }.paymentMethodId
         enter()
         orders.add("coffee", listOf(AME))
-        runCatching { orders.pay("coffee", bad) }
+        assertTrue(runCatching { orders.pay("coffee", bad) }.isFailure)
         orders.setQuantity("coffee", visit.cart.lines.single(), +1)
         assertNull(visit.unpaid)
         assertEquals(8000, orders.pay("coffee", good).totalWon)
@@ -325,5 +325,29 @@ class DummyServerTest {
             process.outputStream.apply { write("$line\n".toByteArray()) }.flush()
             assertEquals("됨", answers.readLine())
         }
+    }
+
+    @Test
+    fun `넘기려다 다 팔린 것을 알면 무엇이 팔렸는지까지 받는다`() = flow {
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        control("PUT", "stock/coffee/option:size:l", buildJsonObject { put("soldOut", true) })
+        val problem = runCatching { orders.handoffCode("coffee") }.exceptionOrNull() as ApiException
+        assertEquals("SOLD_OUT", problem.code)
+        assertTrue(visit.cart.lines.single().soldOut)
+        assertEquals(setOf("option:size:l"), orders.soldOut.value["coffee"])
+    }
+
+    @Test
+    fun `앞의 메뉴가 결제된 뒤에 담으면 빈 장바구니에서 새로 시작한다`() = flow {
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.pay("coffee", card)
+        assertTrue(orders.saved.value.visits.isEmpty())
+        assertEquals("coffee", orders.catalog("coffee").storeId)
+        orders.add("coffee", listOf(AME))
+        assertEquals(1, visit.cart.itemCount)
     }
 }

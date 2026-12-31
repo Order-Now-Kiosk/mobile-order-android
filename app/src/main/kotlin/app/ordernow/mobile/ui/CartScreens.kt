@@ -36,6 +36,7 @@ import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.HandoffWay
 import app.ordernow.core.model.OrderLine
 import app.ordernow.core.order.Saved
+import app.ordernow.core.order.Visit
 import app.ordernow.core.text.josa
 import app.ordernow.core.text.won
 import app.ordernow.mobile.ui.CardFlow.Step
@@ -145,25 +146,26 @@ fun PayScreen(m: AppModel, saved: Saved) {
         Heading("어떻게 결제할까요?", above = menu.label)
         Tell(m)
         if (way == null) Say("이 휴대폰으로는 메뉴를 넘길 수 없어요. 매장에서 내시려면 직원에게 말씀해 주세요.")
-        CartSummary(menu, saved)
+        CartSummary(menu, visit)
     }
 }
 
 /** 누르자마자 돈이 나가지 않게 한 번 더 묻는다 */
 @Composable
 fun SureScreen(m: AppModel, saved: Saved) {
-    val menu = m.catalog ?: return
-    val visit = saved.visits[menu.storeId] ?: return
-    val total = won(visit.cart.totalWon)
-    if (visit.paying) {
+    val menu = m.catalog
+    val visit = saved.visits[m.storeId]
+    // 결제가 끝나면 번호 화면으로 가기 전에 장바구니부터 비워진다
+    if (visit == null || visit.paying || menu == null) {
         return Page {
             Middle {
                 Words("결제하고 있어요", Title, align = TextAlign.Center)
                 Words(if (m.message == null) "잠깐만 기다려 주세요." else "결제를 확인하고 있어요. 다시 결제하지 마세요.", Small, color = SubInk, align = TextAlign.Center)
             }
-            CartSummary(menu, saved)
+            if (visit != null) CartSummary(menu, visit)
         }
     }
+    val total = won(visit.cart.totalWon)
     Page(
         m.message,
         dock = {
@@ -173,13 +175,13 @@ fun SureScreen(m: AppModel, saved: Saved) {
     ) {
         Heading("${josa(total, "을", "를")}\n지금 낼까요?", above = menu.label, below = "등록한 카드로 바로 결제돼요. 낸 뒤에는 메뉴를 바꿀 수 없어요.")
         Tell(m)
-        CartSummary(menu, saved)
+        CartSummary(menu, visit)
     }
 }
 
 @Composable
-private fun CartSummary(menu: Catalog, saved: Saved) {
-    val cart = saved.visits[menu.storeId]?.cart ?: return
+private fun CartSummary(menu: Catalog?, visit: Visit) {
+    val cart = visit.cart
     Summary(menu, cart.fulfillment, cart.lines.map { OrderLine(it.itemId, it.easyName, it.options, it.easyOptionLabels, it.quantity, it.lineAmountWon) }, "내실 돈", cart.totalWon)
 }
 

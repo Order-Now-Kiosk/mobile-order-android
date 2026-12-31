@@ -177,10 +177,10 @@ fun Big(text: String, look: Look = Look.MAIN, end: String? = null, height: Int =
     }
 }
 
-/** 시안에서 위아래 간격을 조금 당긴 곳 */
+/** 시안에서 위아래 간격을 조금 당긴 곳. 목록이 비면 높이가 0 이다 */
 fun Modifier.pull(top: Dp, bottom: Dp = 0.dp) = layout { box, limits ->
     val placed = box.measure(limits)
-    layout(placed.width, placed.height - (top + bottom).roundToPx()) { placed.place(0, -top.roundToPx()) }
+    layout(placed.width, (placed.height - (top + bottom).roundToPx()).coerceAtLeast(0)) { placed.place(0, -top.roundToPx()) }
 }
 
 /** 맨 위의 ‘이전’. 내용이 길어도 내려가지 않고 돌아간다 */
