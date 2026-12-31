@@ -1,6 +1,6 @@
 /* 키오스크가 없을 때 대신 쓰는 작은 키오스크. 계약대로만 부른다. 기기끼리 같은 상태를 보는 서버(Node 더미)에서만 쓸모가 있다.
    node tools/kiosk.mjs http://localhost:8787 [등록 번호]
-   첫 줄: 휴대폰을 댈 주소. 그다음 한 줄에 하나씩 받는다:  scan ON1/coffee/…   claim hof_…   pay   decline   home */
+   첫 줄: 휴대폰을 댈 주소. 그다음 한 줄에 하나씩 받는다:  scan ON1/coffee/…   claim hof_…   read   pay   decline   giveback   tag(주소를 새로) */
 import readline from 'node:readline';
 
 const [base,code='11111111']=process.argv.slice(2),A='0123456789ABCDEFGHJKMNPQRSTVWXYZ',b64=b=>Buffer.from(b).toString('base64url');
@@ -17,8 +17,8 @@ const device=await call('POST','/v1/devices',{code,publicKeyJwk:{kty,crv,x,y},ap
 const signedAt=new Date().toISOString(),nonce=id('non');
 const signature=b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,Buffer.from(`${device.deviceId}.${signedAt}.${nonce}`)));
 token=(await call('POST',dev+'/token',{signedAt,nonce,signature})).accessToken;
-const ref=await call('POST',dev+'/connect-refs',{});
-console.log(ref.url);
+let ref;const tag=async()=>{ref=await call('POST',dev+'/connect-refs',{});console.log(ref.url)};
+await tag();
 
 const start=async()=>session=await call('POST','/v1/sessions',{storeId:device.storeId,channel:'KIOSK'});
 /** 메뉴를 받은 키오스크는 이어서 주문을 만들고 카드를 기다린다 */
@@ -29,6 +29,7 @@ async function received(h){
 }
 const report=(result,more={})=>call('POST',`/v1/orders/${order.orderId}/payments/${attempt.attemptId}/result`,{result,amountWon:order.totalWon,terminalId:device.terminalId,...more});
 const COMMANDS={
+ tag,
  scan:async text=>{await start();await received(await call('POST','/v1/handoff-codes/claim',{sessionId:session.sessionId,code:text.split('/')[2]}))},
  claim:async h=>{await start();await received(await call('POST',`/v1/handoffs/${h}/claim`,{sessionId:session.sessionId,connectRef:ref.connectRef}))},
  read:()=>report('CARD_READ'),

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -78,16 +80,12 @@ private val GUTTER = 20.dp
 
 /** 한 화면. [dock] 은 내용이 길어도 늘 아래에 있다. [message] 가 바뀌면 보이게 맨 위로 간다 */
 @Composable
-fun Page(message: String? = null, dock: (@Composable ColumnScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Page(message: String? = null, dock: (@Composable ColumnScope.() -> Unit)? = null, content: @Composable () -> Unit) {
     val scroll = rememberScrollState()
     LaunchedEffect(message) { if (message != null) scroll.animateScrollTo(0) }
     Column(Modifier.fillMaxSize().background(Color.White).windowInsetsPadding(WindowInsets.safeDrawing)) {
         BoxWithConstraints(Modifier.weight(1f)) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(start = GUTTER, top = 14.dp, end = GUTTER, bottom = GUTTER),
-                Arrangement.spacedBy(GUTTER),
-                content = content,
-            )
+            Stack(content, Modifier.verticalScroll(scroll).heightIn(min = maxHeight).padding(start = GUTTER, top = 14.dp, end = GUTTER, bottom = GUTTER))
         }
         if (dock != null) {
             Column(
@@ -119,10 +117,33 @@ fun Say(text: String) = Words(
     Modifier.fillMaxWidth().background(Amber, RoundedCornerShape(16.dp)).padding(horizontal = 18.dp, vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
 )
 
-/** 화면 가운데에 두는 말. 남는 자리를 다 차지해서 뒤의 단추가 아래에 놓인다 */
+private const val REST = "rest"
+
+/** 위에서 아래로 고르게 놓는다. 화면이 남으면 [Middle] 이나 [Rest] 가 남는 자리를 차지하고, 모자라면 아무것도 줄이지 않고 아래로 넘친다 */
 @Composable
-fun ColumnScope.Middle(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(24.dp, Alignment.CenterVertically), Alignment.CenterHorizontally, content)
+private fun Stack(content: @Composable () -> Unit, modifier: Modifier) = Layout(content, modifier) { children, limits ->
+    val gap = GUTTER.roundToPx()
+    val placed = children.map { it.measure(Constraints(maxWidth = limits.maxWidth)) }
+    val total = placed.sumOf { it.height } + gap * (placed.size - 1)
+    val rest = (limits.minHeight - total).coerceAtLeast(0)
+    layout(limits.maxWidth, total + rest) {
+        var y = 0
+        placed.forEachIndexed { i, child ->
+            val extra = if (children[i].layoutId == REST) rest else 0
+            child.place(0, y + extra / 2)
+            y += child.height + extra + gap
+        }
+    }
+}
+
+/** 화면 가운데에 두는 말. 뒤의 단추는 화면 아래에 놓인다 */
+@Composable
+fun Middle(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.layoutId(REST).fillMaxWidth(), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally, content)
+
+/** 남는 자리. 뒤에 오는 것을 화면 아래로 보낸다 */
+@Composable
+fun Rest() = Spacer(Modifier.layoutId(REST))
 
 /* ── 단추 ── */
 

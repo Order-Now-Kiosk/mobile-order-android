@@ -23,8 +23,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // 화면이 다시 만들어진 것이면 앞의 요청을 또 하지 않는다
-        if (savedInstanceState == null) open(intent) else model.resume()
+        // 화면이 다시 만들어졌거나 최근 앱 목록에서 열었으면 앞의 요청을 또 하지 않는다
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        when {
+            savedInstanceState != null -> model.resume()
+            again -> model.start()
+            else -> open(intent)
+        }
         setContent { App(model) }
     }
 

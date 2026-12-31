@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -238,7 +237,7 @@ fun TicketScreen(m: AppModel, saved: Saved) {
                 Small, color = SubInk,
             )
         }
-        Spacer(Modifier.weight(1f))
+        Rest()
         Halves {
             val small = Type(17f, 800)
             Big("바탕화면 보기", Look.PLAIN, type = small) { context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)) }
