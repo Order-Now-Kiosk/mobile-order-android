@@ -85,9 +85,10 @@ class LeaveTest {
 
     @Test
     fun 매장을_바꾸다_돌아오면_보던_매장_그대로다() {
+        val burger = store("burger")
         main {
             m.openShops()
-            m.openStore(store("burger"))
+            m.openStore(burger)
             m.back()
         }
         settled()
@@ -101,7 +102,7 @@ class LeaveTest {
             if (graph.api.listCards() == null) graph.api.finishPhoneLogin(graph.api.startPhoneLogin("01012345678"), graph.connector.dummy!!.smsCode!!)
             if (graph.api.listCards()!!.isEmpty()) graph.api.startCardRegistration()
         }
-        until { runBlocking { graph.api.listCards()!!.isNotEmpty() } }
+        wait { runBlocking { graph.api.listCards()!!.isNotEmpty() } }
         fill()
         main { m.payByPhone() }
         until { m.screen == Screen.SURE && !m.working }
@@ -158,6 +159,8 @@ class LeaveTest {
 
     private fun enter(id: String) {
         val store = store(id)
+        // 앞의 시험에서 끝난 인계가 남아 있으면 그것부터 알린다
+        settled()
         main {
             m.openShops()
             m.openStore(store)
@@ -169,12 +172,16 @@ class LeaveTest {
 
     private fun settled() = until { !m.working }
 
-    private fun until(done: () -> Boolean) {
+    private fun until(done: () -> Boolean) = wait {
+        var ok = false
+        main { ok = done() }
+        ok
+    }
+
+    /** 숨긴 WebView 가 화면 스레드에서 돌므로 서버에 묻는 일은 [main] 밖에서 한다 */
+    private fun wait(done: () -> Boolean) {
         val end = System.currentTimeMillis() + 20_000
-        while (true) {
-            var ok = false
-            main { ok = done() }
-            if (ok) return
+        while (!done()) {
             assertTrue("20초를 기다려도 안 됐다. 화면은 ${m.screen}, 글은 ${m.message}", System.currentTimeMillis() < end)
             Thread.sleep(50)
         }

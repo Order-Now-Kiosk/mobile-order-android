@@ -9,7 +9,9 @@ import app.ordernow.core.dummy.Demo
 import app.ordernow.core.dummy.DummyServer
 import app.ordernow.core.dummy.Guide
 import app.ordernow.core.error
+import app.ordernow.core.handoff
 import app.ordernow.core.model.Capabilities
+import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.Payment
@@ -94,6 +96,27 @@ class OrderRepositoryTest {
         val twice = List(2) { async { runCatching { orders.remove("coffee", line) } } }
         assertTrue(twice.all { it.await().isSuccess })
         assertEquals(1, asked(COMMAND))
+    }
+
+    @Test
+    fun `서버가 앞의 장바구니로 돌아갔으면 서버에 맞춘다`() = runTest {
+        box.saved = box.saved!!.withVisit("coffee") { it.copy(cart = cart(9)) }
+        answers[COMMAND] = { error(409, "CART_CHANGED") }
+        assertTrue(runCatching { orders.setQuantity("coffee", now.cart.lines.single(), 1) }.isFailure)
+        assertEquals(3, now.cart.revision)
+        orders.update { it.withVisit("coffee") { v -> v.copy(cart = cart(9)) } }
+        orders.enter(store())
+        assertEquals(3, now.cart.revision)
+    }
+
+    @Test
+    fun `끝난 줄 안 인계에 묶여 있다고 하면 그 인계를 다시 본다`() = runTest {
+        box.saved = box.saved!!.copy(closed = listOf("hnd_1"))
+        answers["POST /v1/handoff-codes"] = { error(409, "CART_LOCKED") }
+        answers[CART] = { ok(json.encodeToString(cart().copy(lockedByHandoffId = "hnd_1"))) }
+        answers["GET /v1/handoffs/hnd_1"] = { ok(json.encodeToString(handoff(HandoffStatus.CLAIMED))) }
+        assertTrue(runCatching { orders.handoffCode("coffee") }.isFailure)
+        assertEquals("hnd_1", orders.saved.value.liveHandoff?.handoffId)
     }
 
     @Test

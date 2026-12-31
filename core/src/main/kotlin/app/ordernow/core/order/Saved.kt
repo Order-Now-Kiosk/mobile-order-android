@@ -28,7 +28,7 @@ data class Visit(
 ) {
     val canPayByPhone get() = session.capabilities.appPayment && (atStore || session.capabilities.preorder)
 
-    /** 늦게 온 앞의 답이면 그대로 둔다 */
+    /** 인계에 딸려 온 장바구니. 가진 것보다 앞의 것이면 그대로 둔다 */
     fun withCart(fresh: Cart) = if (fresh.cartId != cart.cartId || fresh.revision < cart.revision) this else copy(cart = fresh)
 }
 

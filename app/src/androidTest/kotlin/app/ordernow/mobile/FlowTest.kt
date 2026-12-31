@@ -112,7 +112,7 @@ class FlowTest {
             }
             press("담기")
         }
-        press("1개 주문하기")
+        press(device.wait(Until.findObject(By.text(Pattern.compile("[0-9]+개 주문하기"))), WAIT_MS).text)
         // 넘겼다가 가져온 메뉴면 어디서 드실지 다시 묻지 않는다
         if (shows("포장하기")) press("포장하기")
     }

@@ -73,7 +73,7 @@ class OrderRepository(
     private val showingCode = MutableStateFlow<String?>(null)
     private val catalogs = ConcurrentHashMap<String, Catalog>()
 
-    /** 장바구니를 바꾸는 일은 하나씩 한다 */
+    /** 장바구니를 묻고 바꾸는 일은 하나씩 한다. 그래서 답은 늘 가장 새것이다 */
     private val turn = Mutex()
 
     /** 버전이 없는 것은 하나씩 물어, 먼저 물은 답이 나중에 와서 덮는 일이 없게 한다 */
@@ -180,7 +180,7 @@ class OrderRepository(
                 else -> throw e
             }
         }
-        update { it.withVisit(storeId) { v -> v.withCart(cart) } }
+        update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
     }
 
     private fun Cart.find(line: CartLine): CartLine? =
@@ -231,7 +231,7 @@ class OrderRepository(
     private suspend fun reload(visit: Visit) {
         try {
             val cart = api.getCart(visit.cart.cartId)
-            update { it.withVisit(visit.store.storeId) { v -> v.withCart(cart) } }
+            update { it.withVisit(visit.store.storeId) { v -> v.copy(cart = cart) } }
         } catch (e: ApiException) {
             if (e.code != "SESSION_EXPIRED" && e.code != "NOT_FOUND") throw e
             reopen(visit)
@@ -375,7 +375,7 @@ class OrderRepository(
         s.making.filter { it.storeId == storeId }.forEach { refreshOrForget(it.orderId) }
         s.visits[storeId]?.takeIf { it.paying }?.unpaid?.let { refreshOrForget(it.orderId) }
         s.liveHandoff?.takeIf { it.storeId == storeId }?.let { refreshHandoff(it.handoffId) }
-        if (showingCode.value == storeId && s.liveHandoff == null) catchUpCart(storeId)
+        if (showingCode.value == storeId && s.liveHandoff == null) turn.withLock { catchUpCart(storeId) }
     }
 
     /** 담은 메뉴가 서버와 달라 거절되면 맞춘 다음에 알린다 */
@@ -390,8 +390,12 @@ class OrderRepository(
     private suspend fun catchUpCart(storeId: String) {
         val visit = state.value.visits[storeId] ?: return
         val cart = api.getCart(visit.cart.cartId)
-        update { it.withVisit(storeId) { v -> v.withCart(cart) } }
-        cart.lockedByHandoffId?.let { refreshHandoff(it) }
+        update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
+        cart.lockedByHandoffId?.let { id ->
+            // 서버가 지금 묶여 있다고 하면 끝난 인계가 아니다
+            update { it.copy(closed = it.closed - id) }
+            refreshHandoff(id)
+        }
     }
 
     /** 앱을 열 때. 다른 데서 끝난 주문을 맞춘다 */
