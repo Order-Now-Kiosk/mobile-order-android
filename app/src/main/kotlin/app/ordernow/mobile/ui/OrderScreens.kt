@@ -162,7 +162,7 @@ private const val LONG_MS = 10_000L
 @Composable
 fun SentScreen(m: AppModel, saved: Saved) {
     val handoff = saved.handoff ?: return
-    val order = saved.handoffOrder
+    val order = saved.handoffOrder?.takeIf { it.status != OrderStatus.CANCELLED }
     val payment = order?.payment?.status
     // 키오스크가 곧바로 카드 화면으로 가지 못하면 거기서 이어 고르게 한다
     var late by remember(handoff.handoffId) { mutableStateOf(false) }
@@ -170,7 +170,7 @@ fun SentScreen(m: AppModel, saved: Saved) {
         late = false
         if (order == null) {
             delay(NEXT_MS)
-            late = handoff.status == HandoffStatus.CLAIMED
+            late = handoff.status == HandoffStatus.CLAIMED && m.graph.connector.hearsKiosk
         }
     }
     var long by remember { mutableStateOf(false) }

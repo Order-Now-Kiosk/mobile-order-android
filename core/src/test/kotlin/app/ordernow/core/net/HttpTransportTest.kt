@@ -3,6 +3,8 @@ package app.ordernow.core.net
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -13,6 +15,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -45,6 +48,16 @@ class HttpTransportTest {
         server.enqueue(MockResponse(code = 502, body = "<html>"))
         assertNull(transport.send(Request("POST", "/a")).body)
         assertNull(transport.send(Request("GET", "/b")).body)
+    }
+
+    /** runBlocking 의 스레드가 화면 스레드를 대신한다. 막히면 옆의 일이 답이 다 온 뒤에야 돈다 */
+    @Test
+    fun `본문이 늦게 와도 부른 스레드를 막지 않는다`() = runBlocking {
+        server.enqueue(MockResponse.Builder().body("""{"a":1}""").bodyDelay(600, TimeUnit.MILLISECONDS).build())
+        val answer = async { transport.send(Request("GET", "/slow")) }
+        repeat(10) { delay(40) }
+        assertFalse(answer.isCompleted)
+        assertEquals(200, answer.await().status)
     }
 
     @Test

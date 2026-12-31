@@ -3,7 +3,9 @@ package app.ordernow.core.net
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +28,8 @@ class HttpTransport(private val base: String, private val client: OkHttpClient) 
             okhttp3.Request.Builder().url(base + request.path).method(request.method, body)
                 .apply { request.headers.forEach { (name, value) -> header(name, value) } }.build(),
         )
-        return call.await().use { Response(it.code, parse(it.body.string())) }
+        // 본문은 머리글보다 늦게 올 수 있다. 화면을 그리는 스레드에서 기다리지 않는다
+        return withContext(Dispatchers.IO) { call.await().use { Response(it.code, parse(it.body.string())) } }
     }
 
     override fun open(path: String, protocols: List<String>, listener: SocketListener): Socket {

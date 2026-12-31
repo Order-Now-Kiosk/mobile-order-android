@@ -5,8 +5,10 @@ import app.ordernow.core.net.Transport
 import app.ordernow.core.net.await
 import app.ordernow.core.net.json
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
@@ -29,11 +31,10 @@ data class Guide(
 data class Demo(val smsCode: String? = null)
 
 /** 안내 파일을 읽는다. 없거나 JSON 이 아니면 실제 서버이므로 null. 못 읽은 것은 ‘없다’가 아니므로 IOException */
-suspend fun readGuide(base: String, client: OkHttpClient): Guide? {
-    val response = client.newCall(Request.Builder().url("$base/ordernow.json").build()).await()
-    return response.use {
+suspend fun readGuide(base: String, client: OkHttpClient): Guide? = withContext(Dispatchers.IO) {
+    client.newCall(Request.Builder().url("$base/ordernow.json").build()).await().use {
         if (it.code >= 500) throw IOException("안내 파일을 못 읽었다 (${it.code})")
-        if (!it.isSuccessful) return null
+        if (!it.isSuccessful) return@use null
         try {
             json.decodeFromString<Guide>(it.body.string())
         } catch (e: SerializationException) {
@@ -54,6 +55,9 @@ class Connector(
     /** 더미 서버에 붙었을 때만 있다 */
     var dummy: DummyServer? = null
         private set
+
+    /** 키오스크가 어디까지 했는지 이 서버가 아는지. 서로 다른 더미면 시간으로 흉내 낼 뿐이다 */
+    val hearsKiosk get() = dummy?.separate != true
 
     suspend fun connect(): Transport = transport ?: mutex.withLock {
         transport ?: run {
