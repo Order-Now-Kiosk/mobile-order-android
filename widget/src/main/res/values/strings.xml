@@ -1,0 +1,4 @@
+<resources>
+    <string name="widget_name">주문하기</string>
+    <string name="widget_about">누르면 가까운 매장에서 주문해요. 주문한 뒤에는 번호가 나와요.</string>
+</resources>
