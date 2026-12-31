@@ -43,7 +43,8 @@ import kotlinx.serialization.json.jsonPrimitive
 /** [Saved] 를 넣어 두는 곳 */
 interface SavedBox {
     fun load(): Saved?
-    fun save(saved: Saved)
+    /** 못 적었으면 false */
+    fun save(saved: Saved): Boolean
 }
 
 /** 메뉴판을 넣어 두는 곳. 버전이 붙은 메뉴판은 바뀌지 않는다 */
@@ -59,6 +60,7 @@ private val UNCLEAR = setOf("PROVIDER_ERROR", "PAYMENT_IN_PROGRESS", "ALREADY_PA
 /** 이 장바구니는 이제 못 쓴다 */
 private val GONE = setOf("SESSION_EXPIRED", "NOT_FOUND")
 private const val SESSION_MS = 30 * 60_000L
+private const val DAY_MS = 24 * 60 * 60_000L
 /** 담은 메뉴를 다시 봐야 풀리는 오류 */
 val CART_PROBLEMS = setOf("SOLD_OUT", "QUOTE_CHANGED", "MENU_CHANGED", "CART_CHANGED", "CART_LOCKED", "ALREADY_PAID")
 
@@ -68,6 +70,7 @@ class OrderRepository(
     private val events: EventStream,
     private val box: SavedBox,
     private val shelf: CatalogBox,
+    private val now: () -> Long = System::currentTimeMillis,
     private val onNotice: (Notice) -> Unit,
 ) {
     private val state = MutableStateFlow(box.load() ?: Saved())
@@ -76,6 +79,9 @@ class OrderRepository(
     private val sold = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     /** 매장마다 다 팔린 것 */
     val soldOut: StateFlow<Map<String, Set<String>>> = sold.asStateFlow()
+
+    /** 회원 로그인이 풀렸다. 휴대폰 번호를 다시 확인해야 앞의 주문을 이어서 본다 */
+    val loginLost get() = api.loginLost
 
     /** QR코드를 띄워 둔 매장. 키오스크가 읽었는지 듣는다 */
     private val showingCode = MutableStateFlow<String?>(null)
@@ -89,12 +95,12 @@ class OrderRepository(
     private val handoffTurn = Mutex()
     private val writing = Any()
 
-    fun update(change: (Saved) -> Saved) = synchronized(writing) {
+    /** 못 적었으면 false. 화면은 바뀌어 있다 */
+    fun update(change: (Saved) -> Saved): Boolean = synchronized(writing) {
         val next = change(state.value)
-        if (next != state.value) {
-            state.value = next
-            box.save(next)
-        }
+        if (next == state.value) return true
+        state.value = next
+        box.save(next)
     }
 
     /* ── 매장과 메뉴 ── */
@@ -188,6 +194,9 @@ class OrderRepository(
         }
         update { it.withVisit(storeId) { v -> v.copy(cart = cart) } }
     }
+
+    /** 없어진 것이 아니라, 로그인이 풀려 회원의 것을 서버가 보여 주지 않는다 */
+    private val ApiException.hidden get() = code == "NOT_FOUND" && loginLost.value
 
     private fun Cart.find(line: CartLine): CartLine? =
         lines.find { it.lineId == line.lineId } ?: lines.find { it.itemId == line.itemId && optionsKey(it.options) == optionsKey(line.options) }
@@ -286,12 +295,13 @@ class OrderRepository(
 
     /* ── 휴대폰으로 내기 ── */
 
-    /** 손님이 보고 누른 금액 [seenWon] 을 낸다. 결과를 알 때까지 기다리고, 거절되면 PAYMENT_DECLINED 를 던진다 */
-    suspend fun pay(storeId: String, paymentMethodId: String, seenWon: Int): Order {
+    /** 손님이 보고 누른 장바구니 [seen] 을 낸다. 결과를 알 때까지 기다리고, 거절되면 PAYMENT_DECLINED 를 던진다 */
+    suspend fun pay(storeId: String, paymentMethodId: String, seen: Cart): Order {
         val order = turn.withLock {
             val visit = visit(storeId)
             if (visit.paying) return@withLock checkNotNull(visit.unpaid)
-            if (visit.cart.totalWon != seenWon) throw ApiException("QUOTE_CHANGED")
+            if (visit.cart.totalWon != seen.totalWon) throw ApiException("QUOTE_CHANGED")
+            if (visit.cart.cartId != seen.cartId || visit.cart.revision != seen.revision) throw ApiException("CART_CHANGED")
             val order = try {
                 // 같은 장바구니면 서버가 앞의 주문을 그대로 준다
                 orCatchUp(storeId) { api.createOrder(visit.session.sessionId, visit.cart, visit.cart.fulfillment ?: Fulfillment.DINE_IN) }
@@ -301,7 +311,10 @@ class OrderRepository(
             }
             // 앱이 꺼져도 다시 켰을 때 두 번 내지 않게, 돈이 나갈 요청을 보내기 전에 적어 둔다
             val sent = Sent(newId("key"), paymentMethodId)
-            update { it.withVisit(storeId) { v -> v.copy(unpaid = order, sent = sent) } }
+            if (!update { it.withVisit(storeId) { v -> v.copy(unpaid = order, sent = sent) } }) {
+                notPaying(order.orderId)
+                throw ApiException("PAYMENT_NOT_SENT")
+            }
             send(order, sent)
             order
         }
@@ -313,7 +326,7 @@ class OrderRepository(
         try {
             api.startAppPayment(order, sent.paymentMethodId, sent.key)
         } catch (e: ApiException) {
-            if (e.temporary || e.code in UNCLEAR) return
+            if (e.temporary || e.code in UNCLEAR || e.hidden) return
             notPaying(order.orderId)
             throw e
         }
@@ -325,6 +338,7 @@ class OrderRepository(
             val order = try {
                 refresh(orderId)
             } catch (e: ApiException) {
+                if (e.hidden) throw ApiException("UNAUTHENTICATED")
                 if (e.code == "NOT_FOUND") forget(orderId)
                 if (!e.temporary) throw e
                 null
@@ -384,7 +398,7 @@ class OrderRepository(
 
     /** 끝나지 않은 주문이나 인계가 있는 동안 듣는다. 앱이 앞에 있거나 알림을 맡은 서비스가 돌 때 부른다 */
     suspend fun follow() {
-        combine(state, showingCode) { s, code -> s.waitingStores + setOfNotNull(code) }.distinctUntilChanged().collectLatest { stores ->
+        combine(state, showingCode) { s, code -> s.followedStores + setOfNotNull(code) }.distinctUntilChanged().collectLatest { stores ->
             coroutineScope { stores.forEach { launch { listen(it) } } }
         }
     }
@@ -424,7 +438,7 @@ class OrderRepository(
     /** 놓친 것이 없게 이 매장의 끝나지 않은 일을 모두 다시 읽는다 */
     private suspend fun catchUp(storeId: String) {
         val s = state.value
-        s.making.filter { it.storeId == storeId }.forEach { refreshOrForget(it.orderId) }
+        s.orders.filter { it.storeId == storeId && (!it.done || it.refunding) }.forEach { refreshOrForget(it.orderId) }
         s.visits[storeId]?.takeIf { it.paying }?.unpaid?.let { refreshOrForget(it.orderId) }
         s.liveHandoff?.takeIf { it.storeId == storeId }?.let { refreshHandoff(it.handoffId) }
         if (showingCode.value == storeId && s.liveHandoff == null) turn.withLock { reload(storeId) }
@@ -444,7 +458,7 @@ class OrderRepository(
         val active = api.activeOrders()
         active.forEach { put(it) }
         val known = active.map { it.orderId }.toSet()
-        state.value.waitingStores.forEach { catchUp(it) }
+        state.value.followedStores.forEach { catchUp(it) }
         state.value.making.filter { it.orderId !in known }.forEach { refreshOrForget(it.orderId) }
     }
 
@@ -457,7 +471,9 @@ class OrderRepository(
             refresh(orderId)
         } catch (e: ApiException) {
             if (e.code != "NOT_FOUND") throw e
-            forget(orderId)
+            // 번호를 다시 확인하지 않은 지난 주문이 언제까지나 남지는 않게 한다
+            val paidAt = state.value.orders.find { it.orderId == orderId }?.paidAt
+            if (!e.hidden || paidAt != null && now() - Instant.parse(paidAt).toEpochMilli() > DAY_MS) forget(orderId)
         }
     }
 

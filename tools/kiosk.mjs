@@ -1,15 +1,15 @@
 /* 키오스크가 없을 때 대신 쓰는 작은 키오스크. 계약대로만 부른다. 기기끼리 같은 상태를 보는 서버(Node 더미)에서만 쓸모가 있다.
    node tools/kiosk.mjs http://localhost:8787 [등록 번호]
-   첫 줄: 휴대폰을 댈 주소. 그다음 한 줄에 하나씩 받는다:  scan ON1/coffee/…   claim hof_… [첫 메뉴의 새 수량]   pick(다른 손님이 메뉴를 담는다)   read   pay   decline   giveback   tag(주소를 새로) */
+   첫 줄: 휴대폰을 댈 주소. 그다음 한 줄에 하나씩 받는다:  scan ON1/coffee/…   claim hof_… [첫 메뉴의 새 수량]   pick(다른 손님이 메뉴를 담는다)   read   pay   decline   giveback   cancel(매니저가 취소한다)   refund REFUNDED|REJECTED   tag(주소를 새로) */
 import readline from 'node:readline';
 
 const [base,code='11111111']=process.argv.slice(2),A='0123456789ABCDEFGHJKMNPQRSTVWXYZ',b64=b=>Buffer.from(b).toString('base64url');
 const id=p=>p+'_'+[...crypto.getRandomValues(new Uint8Array(26))].map((v,i)=>A[i?v&31:v&7]).join('');
 const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign']);
-let token='',session,handoff,order,attempt;
+let token='',session,handoff,order,attempt,manager='';
 
-async function call(method,path,body){
- const r=await fetch(base+path,{method,headers:{'x-client':'kiosk/1.0.0','content-type':'application/json',...(token&&{authorization:'Bearer '+token}),...(method!=='GET'&&{'idempotency-key':body.actionId??id('key')})},body:body&&JSON.stringify(body)});
+async function call(method,path,body,who=token){
+ const r=await fetch(base+path,{method,headers:{'x-client':'kiosk/1.0.0','content-type':'application/json',...(who&&{authorization:'Bearer '+who}),...(method!=='GET'&&{'idempotency-key':body.actionId??id('key')})},body:body&&JSON.stringify(body)});
  const text=await r.text(),v=text?JSON.parse(text):null;if(!r.ok)throw new Error(`${path} ${r.status} ${v?.code} ${v?.message}`);return v;
 }
 const {kty,crv,x,y}=await crypto.subtle.exportKey('jwk',keys.publicKey);
@@ -38,6 +38,13 @@ const COMMANDS={
  pay:()=>report('APPROVED',{terminalTxId:id('tx'),approvalNo:'30012345',approvedAt:new Date().toISOString(),cardName:'체험카드',maskedPan:'1234-56**-****-7890'}),
  decline:()=>report('DECLINED',{declineCode:'51'}),
  /** 앱이 되가져가겠다고 했다. 단말기를 거두고 돌려준다 */
+ /** 점주가 PIN 을 넣고 전액을 돌려준다. 단말기의 결과는 refund 로 올린다 */
+ cancel:async()=>{
+  const {demo}=await (await fetch(base+'/ordernow.json')).json();
+  if(!manager){const {challengeId}=await call('POST','/v1/auth/phone',{phone:demo.ownerPhone},'');manager=(await call('POST','/v1/auth/phone/verify',{challengeId,code:demo.smsCode},'')).tokens.accessToken}
+  await call('POST',`/v1/orders/${order.orderId}/refunds`,{attemptId:attempt.attemptId,amountWon:order.totalWon,reason:'OTHER',pin:demo.staffPin},manager);
+ },
+ refund:async result=>call('POST',`/v1/refunds/${(await call('GET','/v1/orders/'+order.orderId)).refund.refundId}/result`,{result}),
  giveback:()=>call('POST',`/v1/orders/${order.orderId}/payments/${attempt.attemptId}/cancel`,{reason:'HANDOFF_RELEASED'}),
 };
 for await(const line of readline.createInterface({input:process.stdin})){

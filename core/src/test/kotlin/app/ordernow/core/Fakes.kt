@@ -33,9 +33,11 @@ class MemoryVault(var tokens: Tokens? = null) : TokenVault {
 }
 
 class MemoryBox(var saved: Saved? = null) : SavedBox {
+    var full = false
     override fun load() = saved
-    override fun save(saved: Saved) {
-        this.saved = saved
+    override fun save(saved: Saved): Boolean {
+        if (!full) this.saved = saved
+        return !full
     }
 }
 

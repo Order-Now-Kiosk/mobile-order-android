@@ -7,6 +7,8 @@ import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
+import app.ordernow.core.model.Refund
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.model.Selection
 import app.ordernow.core.model.Session
 import app.ordernow.core.model.Usual
@@ -83,6 +85,15 @@ class NoticesTest {
     }
 
     @Test
+    fun `AC-09i 돈을 돌려준 것이 확인됐을 때만 돌려 드렸다고 한다`() {
+        fun words(status: RefundStatus?) = refundWords(order(status = OrderStatus.CANCELLED).copy(refund = status?.let { Refund("ref_1", 4000, it) }))
+        assertEquals("낸 돈 4,000원은 돌려 드렸어요.", words(RefundStatus.SUCCEEDED))
+        assertEquals("4,000원을 돌려 드려요.", words(RefundStatus.PENDING))
+        assertEquals("4,000원을 돌려 드려요.", words(null))
+        assertEquals("4,000원을 돌려 드려요. 매장 직원에게 말씀해 주세요.", words(RefundStatus.FAILED))
+    }
+
+    @Test
     fun `취소되면 돌려받을 돈을 알린다`() {
         assertEquals("4,000원을 돌려 드려요.", noticeOf(order(), order(status = OrderStatus.CANCELLED))?.body)
         assertNull(noticeOf(order(status = OrderStatus.PAYMENT_PENDING, payment = PaymentStatus.FAILED), order(status = OrderStatus.CANCELLED, payment = PaymentStatus.CANCELLED)))
@@ -141,6 +152,14 @@ class SavedTest {
             val sent = shopping.withVisit("coffee") { it.copy(unpaid = before, sent = Sent("key_1", "card")) }
             assertEquals(sent, sent.withOrder(before))
         }
+    }
+
+    @Test
+    fun `끝난 환불은 늦게 온 앞의 답으로 되돌아가지 않는다`() {
+        fun refund(status: RefundStatus, id: String = "ref_1") = order(status = OrderStatus.CANCELLED).copy(refund = Refund(id, 4000, status))
+        val failed = Saved().withOrder(refund(RefundStatus.PENDING)).withOrder(refund(RefundStatus.FAILED))
+        assertEquals(failed, failed.withOrder(refund(RefundStatus.PENDING)))
+        assertEquals(RefundStatus.PENDING, failed.withOrder(refund(RefundStatus.PENDING, "ref_2")).orders.single().refund?.status)
     }
 
     @Test

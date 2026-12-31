@@ -45,12 +45,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.HandoffWay
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
 import app.ordernow.core.model.Receipt
 import app.ordernow.core.order.Saved
+import app.ordernow.core.order.refundWords
 import app.ordernow.core.text.toward
 import app.ordernow.core.text.won
 import app.ordernow.mobile.dummy.ClaimedButton
@@ -223,9 +225,14 @@ fun TicketScreen(m: AppModel, saved: Saved) {
             above = order.storeLabel,
         )
         Tell(m)
+        val loginLost by m.orders.loginLost.collectAsStateWithLifecycle()
+        if (loginLost) {
+            Say("로그인이 풀려서 새 소식을 못 받고 있어요. 번호판을 봐 주세요.")
+            Big("휴대폰 번호 확인하기", Look.PLAIN) { m.signIn() }
+        }
         if (m.cardOut) Say("키오스크에 꽂은 카드를 빼 주세요.")
         when {
-            cancelled -> Say("낸 돈 ${won(order.totalWon)}은 돌려 드렸어요.")
+            cancelled -> Say(refundWords(order))
             number == null -> {
                 NumberCard(null, "번호를 기다리고 있어요", ready = false)
                 Say("매장에 주문을 넣고 있어요. 다시 결제하지 마세요.")
@@ -233,7 +240,7 @@ fun TicketScreen(m: AppModel, saved: Saved) {
             else -> NumberCard(number, if (ready) "${toward(order.counter)} 오세요" else null, ready)
         }
         if (!notices && !cancelled && !ready) Say("알림이 꺼져 있어요. 번호판을 봐 주세요.")
-        Summary(m.menus[order.storeId], order.fulfillment, order.lines, if (cancelled) "돌려 드린 돈" else "결제했어요", order.totalWon)
+        Summary(m.menus[order.storeId], order.fulfillment, order.lines, if (order.refunding) "낸 돈" else if (cancelled) "돌려 드린 돈" else "결제했어요", order.totalWon)
         if (order.status == OrderStatus.ACCEPTED) {
             Words(
                 (if (notices) "준비되면 휴대폰이 울려요. 화면을 꺼도 괜찮아요.\n" else "") + "취소는 매장 직원에게 말씀해 주세요.",

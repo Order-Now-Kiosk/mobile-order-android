@@ -65,6 +65,8 @@ class CartCommand(val op: String, val fields: JsonObjectBuilder.() -> Unit = {})
 
 /** 앱이 부르는 API. 이름은 openapi.yaml 의 operationId 와 같다 */
 class Contract(private val client: ApiClient) {
+    val loginLost get() = client.tokens.loginLost
+
     private suspend inline fun <reified T> get(path: String): T = json.decodeFromJsonElement(body(client.send("GET", path)))
 
     private suspend inline fun <reified T> post(path: String, key: String = newId("key"), noinline fields: JsonObjectBuilder.() -> Unit): T =
@@ -177,11 +179,11 @@ class Contract(private val client: ApiClient) {
     suspend fun startPhoneLogin(phone: String): String = post<Challenge>("/v1/auth/phone") { put("phone", phone) }.challengeId
 
     @Serializable
-    private data class Login(val tokens: Tokens)
+    private data class Member(val tokens: Tokens)
 
     /** 회원이 된다. 비회원 때의 주문은 서버가 옮긴다 */
     suspend fun finishPhoneLogin(challengeId: String, code: String) {
-        val login = post<Login>("/v1/auth/phone/verify") {
+        val login = post<Member>("/v1/auth/phone/verify") {
             put("challengeId", challengeId)
             put("code", code)
         }

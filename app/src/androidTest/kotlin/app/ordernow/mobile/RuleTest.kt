@@ -14,12 +14,16 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
+import app.ordernow.core.model.Order
 import app.ordernow.core.model.Selection
 import app.ordernow.core.net.Request
+import app.ordernow.core.net.newId
 import app.ordernow.core.order.Pick
 import app.ordernow.core.place.closedNote
+import app.ordernow.mobile.store.KeystoreVault
 import app.ordernow.mobile.ui.App
 import app.ordernow.mobile.ui.AppModel
+import app.ordernow.mobile.ui.CardFlow
 import app.ordernow.mobile.ui.Screen
 import java.time.LocalDate
 import java.time.ZoneId
@@ -30,6 +34,8 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -113,7 +119,7 @@ class RuleTest {
     fun AC_12b_결제를_누르기_직전에_다_팔려도_담은_메뉴로_돌아가_알린다() {
         toSure()
         soldOut(true)
-        go(Screen.CART) { m.pay() }
+        go(Screen.CART) { m.pay(cart) }
         rule.onNodeWithText("방금 다 팔렸어요. 빼 주세요").performScrollTo().assertIsDisplayed()
         assertTrue(graph.orders.saved.value.making.none { it.storeId == "coffee" && it.orderId == m.ticketId })
     }
@@ -153,12 +159,77 @@ class RuleTest {
         toSure()
         store { put("open", false) }
         val before = runBlocking { graph.api.recentOrders().size }
-        rule.runOnUiThread { m.pay() }
+        rule.runOnUiThread { m.pay(cart) }
         until { m.screen == Screen.SHOP && m.shops != null && !m.working }
         rule.onNodeWithText("지금은 주문을 받지 않아요.").assertExists()
         assertEquals(before, runBlocking { graph.api.recentOrders().size })
         assertNull(graph.orders.saved.value.visits.getValue("coffee").unpaid)
         assertEquals(1, cart.itemCount)
+    }
+
+    @Test
+    fun AC_09i_돈을_돌려준_뒤에만_돌려_드렸다고_적는다() {
+        val order = pay()
+        val manager = login("01000000000")
+        send("POST", "/v1/orders/${order.orderId}/refunds", manager) {
+            put("attemptId", order.payment!!.attemptId)
+            put("amountWon", order.totalWon)
+            put("reason", "OTHER")
+            put("pin", "000000")
+        }
+        until { rule.onAllNodesWithText("4,000원을 돌려 드려요.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("낸 돈").assertExists()
+        until { rule.onAllNodesWithText("낸 돈 4,000원은 돌려 드렸어요.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("돌려 드린 돈").assertExists()
+        go(Screen.HOME) { m.leaveTicket() }
+        assertTrue(graph.orders.saved.value.orders.none { it.orderId == order.orderId })
+    }
+
+    @Test
+    fun 로그인이_풀리면_번호를_다시_확인하고_주문을_이어_본다() {
+        val order = pay()
+        // 쓴 토큰이 다시 오면 서버가 그 로그인을 끊는다
+        val vault = KeystoreVault(ApplicationProvider.getApplicationContext(), graph.server)
+        val used = vault.load()!!.refreshToken
+        repeat(2) { runBlocking { graph.connector.connect().send(Request("POST", "/v1/auth/refresh", client, buildJsonObject { put("refreshToken", used) })) } }
+        runBlocking { graph.orders.sync() }
+        rule.onNodeWithText("로그인이 풀려서 새 소식을 못 받고 있어요. 번호판을 봐 주세요.").assertExists()
+        assertTrue(graph.orders.saved.value.making.any { it.orderId == order.orderId })
+        go(Screen.CARD) { m.signIn() }
+        rule.runOnUiThread { m.cardFlow.sendCode("01012345678") }
+        until { m.cardFlow.step == CardFlow.Step.CODE && !m.working }
+        go(Screen.TICKET) { m.cardFlow.checkCode(m.cardFlow.practiceCode!!) }
+        assertEquals(0, rule.onAllNodesWithText("휴대폰 번호 확인하기").fetchSemanticsNodes().size)
+        assertEquals(order.ticket, runBlocking { graph.api.getOrder(order.orderId) }.ticket)
+    }
+
+    /** 휴대폰으로 내고 번호를 받는다 */
+    private fun pay(): Order {
+        toSure()
+        go(Screen.TICKET) { m.pay(cart) }
+        until { m.order?.ticket != null }
+        return m.order!!
+    }
+
+    private val AppModel.order get() = graph.orders.saved.value.orders.find { it.orderId == ticketId }
+
+    private val client = mapOf("x-client" to "manager/1.0.0")
+
+    private fun send(method: String, path: String, token: String?, body: JsonObjectBuilder.() -> Unit) = runBlocking {
+        val headers = client + ("idempotency-key" to newId("key")) + if (token == null) emptyMap() else mapOf("authorization" to "Bearer $token")
+        val answer = graph.connector.connect().send(Request(method, path, headers, buildJsonObject(body)))
+        assertTrue("$path ${answer.status} ${answer.body}", answer.status in 200..299)
+        answer.body!!.jsonObject
+    }
+
+    /** 점주로 들어간 토큰 */
+    private fun login(phone: String): String {
+        val challenge = send("POST", "/v1/auth/phone", null) { put("phone", phone) }.getValue("challengeId")
+        val login = send("POST", "/v1/auth/phone/verify", null) {
+            put("challengeId", challenge)
+            put("code", graph.connector.dummy!!.smsCode!!)
+        }
+        return login.getValue("tokens").jsonObject.getValue("accessToken").jsonPrimitive.content
     }
 
     private fun toSure() {

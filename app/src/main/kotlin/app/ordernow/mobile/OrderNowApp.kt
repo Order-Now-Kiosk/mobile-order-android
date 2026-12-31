@@ -82,14 +82,14 @@ class Graph(private val app: Application) : DefaultLifecycleObserver {
     val connector = Connector(settings.apiBase, http) { url -> BridgeTransport { WebViewPage(app, url, it) } }
 
     // 서버마다 다른 손님이다. 주소를 바꿔도 앞의 것과 섞이지 않게 따로 둔다
-    private val server = settings.apiBase.replace(Regex("[^A-Za-z0-9.]+"), "_")
+    val server = settings.apiBase.replace(Regex("[^A-Za-z0-9.]+"), "_")
     private val folder = File(app.filesDir, server)
     private val client = ApiClient({ connector.connect() }, KeystoreVault(app, server), BuildConfig.VERSION_NAME, settings.installationId)
     val api = Contract(client)
 
     /** 결제사의 카드 등록 화면. 더미 서버에는 결제사가 없어 연습 화면을 연다 */
     val cardDesk get() = if (connector.dummy == null) BrowserDesk else PracticeDesk
-    val orders = OrderRepository(api, EventStream(client), FileBox(File(folder, "saved.json")), FileShelf(folder), notifier::show)
+    val orders = OrderRepository(api, EventStream(client), FileBox(File(folder, "saved.json")), FileShelf(folder), onNotice = notifier::show)
 
     /** 소식을 들어야 하는 까닭. 앱이 앞에 있거나 [WaitService] 가 돌고 있다 */
     val listeners = MutableStateFlow(emptySet<Any>())

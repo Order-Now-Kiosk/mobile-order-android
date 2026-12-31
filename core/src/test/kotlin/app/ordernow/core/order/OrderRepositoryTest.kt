@@ -28,6 +28,7 @@ import app.ordernow.core.ok
 import app.ordernow.core.order
 import app.ordernow.core.store
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -64,7 +65,8 @@ class OrderRepositoryTest {
     )
     private val transport = FakeTransport { answers.getValue(it.name)() }
     private val client = ApiClient({ transport }, MemoryVault(), "1.0.0", "ins_1")
-    private val orders by lazy { OrderRepository(Contract(client), EventStream(client), box, MemoryShelf()) {} }
+    private var clock = Instant.parse("2026-12-31T03:20:00Z").toEpochMilli()
+    private val orders by lazy { OrderRepository(Contract(client), EventStream(client), box, MemoryShelf(), { clock }) {} }
 
     private val Request.name get() = "$method $path"
     private fun asked(name: String) = transport.requests.count { it.name == name }
@@ -130,7 +132,7 @@ class OrderRepositoryTest {
         }
         answers[PAYMENT] = { ok(json.encodeToString(attempt("att_1", PaymentStatus.PROCESSING))) }
         answers["GET /v1/orders/ord_1"] = { ok(fresh.copy(payment = attempt("att_1", PaymentStatus.PROCESSING))) }
-        val paying = launch { orders.pay("coffee", "card", 4000) }
+        val paying = launch { orders.pay("coffee", "card", now.cart) }
         runCurrent()
         val entering = launch { orders.enter(store()) }
         runCurrent()
@@ -143,7 +145,7 @@ class OrderRepositoryTest {
 
     @Test
     fun `손님이 본 금액과 다르면 돈을 내지 않는다`() = runTest {
-        val problem = runCatching { orders.pay("coffee", "card", 3500) }.exceptionOrNull() as ApiException
+        val problem = runCatching { orders.pay("coffee", "card", now.cart.copy(totalWon = 3500)) }.exceptionOrNull() as ApiException
         assertEquals("QUOTE_CHANGED", problem.code)
         assertEquals(0, asked(ORDER))
     }
@@ -154,9 +156,85 @@ class OrderRepositoryTest {
         answers[ORDER] = { error(409, "ALREADY_PAID") }
         answers[PAYMENT] = { error(409, "ALREADY_PAID") }
         answers["GET /v1/orders/ord_1"] = { ok(order()) }
-        assertEquals(128, orders.pay("coffee", "card", 4000).ticket?.number)
+        assertEquals(128, orders.pay("coffee", "card", now.cart).ticket?.number)
         assertTrue(orders.saved.value.visits.isEmpty())
     }
+
+    @Test
+    fun `금액이 같아도 손님이 본 장바구니가 아니면 돈을 내지 않는다`() = runTest {
+        for (seen in listOf(now.cart.copy(revision = 2), now.cart.copy(cartId = "crt_0"))) {
+            assertEquals("CART_CHANGED", codeOf { orders.pay("coffee", "card", seen) })
+        }
+        assertEquals(0, asked(ORDER))
+    }
+
+    @Test
+    fun `보낼 결제를 적어 두지 못하면 보내지 않는다`() = runTest {
+        answers[ORDER] = { ok(fresh) }
+        answers[PAYMENT] = { ok(json.encodeToString(attempt("att_1", PaymentStatus.PROCESSING))) }
+        answers["GET /v1/orders/ord_1"] = { ok(order(revision = 2)) }
+        val cart = now.cart
+        box.full = true
+        assertEquals("PAYMENT_NOT_SENT", codeOf { orders.pay("coffee", "card", cart) })
+        assertEquals(0, asked(PAYMENT))
+        assertFalse(now.paying)
+    }
+
+    /** 회원의 토큰을 새로 받는 답이 사라져, 다시 보냈더니 서버가 로그인을 끊었다 */
+    private suspend fun loseLogin() {
+        val refresh = "POST /v1/auth/refresh"
+        fun login(token: String) = ok("""{"tokens":{"accessToken":"$token","expiresAt":"2099-01-01T00:00:00Z","refreshToken":"r-$token"}}""")
+        answers["POST /v1/auth/phone/verify"] = { login(if (asked("POST /v1/auth/phone/verify") == 1) "first" else "again") }
+        answers[refresh] = { if (asked(refresh) == 1) throw IOException() else error(401, "UNAUTHENTICATED") }
+        Contract(client).finishPhoneLogin("chl_1", "123456")
+    }
+
+    /** 회원의 것은 회원에게만 보인다 */
+    private fun mine(answer: Response): suspend () -> Response = {
+        when (transport.requests.last().headers["authorization"]) {
+            "Bearer again" -> answer
+            "Bearer first" -> error(401, "UNAUTHENTICATED")
+            else -> error(404, "NOT_FOUND")
+        }
+    }
+
+    @Test
+    fun `로그인이 풀려도 낸 주문을 지우지 않고 번호를 다시 확인하면 이어 간다`() = runTest {
+        box.saved = Saved(orders = listOf(order()))
+        loseLogin()
+        answers["GET /v1/me/orders?active=true&limit=50"] = { ok("""{"orders":[]}""") }
+        answers["GET /v1/orders/ord_1"] = mine(ok(order(status = OrderStatus.READY, revision = 2)))
+        orders.sync()
+        assertEquals(listOf(OrderStatus.ACCEPTED), orders.saved.value.making.map { it.status })
+        Contract(client).finishPhoneLogin("chl_2", "123456")
+        orders.sync()
+        assertEquals(listOf(OrderStatus.READY), orders.saved.value.making.map { it.status })
+    }
+
+    @Test
+    fun `로그인이 풀린 채로 하루가 지난 주문은 지운다`() = runTest {
+        box.saved = Saved(orders = listOf(order()))
+        loseLogin()
+        answers["GET /v1/me/orders?active=true&limit=50"] = { ok("""{"orders":[]}""") }
+        answers["GET /v1/orders/ord_1"] = mine(ok(order()))
+        clock += 24 * 60 * 60_000L
+        orders.sync()
+        assertTrue(orders.saved.value.orders.isEmpty())
+    }
+
+    @Test
+    fun `로그인이 풀려도 결과를 모르는 결제를 잊지 않는다`() = runTest {
+        box.saved = box.saved!!.withVisit("coffee") { it.copy(unpaid = fresh, sent = Sent("key_1", "card")) }
+        loseLogin()
+        answers[PAYMENT] = mine(ok(json.encodeToString(attempt("att_1", PaymentStatus.PROCESSING))))
+        answers["GET /v1/orders/ord_1"] = mine(ok(order(revision = 2)))
+        assertEquals("UNAUTHENTICATED", codeOf { orders.awaitPayment("ord_1") })
+        assertTrue(now.paying)
+        Contract(client).finishPhoneLogin("chl_2", "123456")
+        assertEquals(128, orders.awaitPayment("ord_1").ticket?.number)
+    }
+
+    private suspend fun codeOf(block: suspend () -> Unit) = (runCatching { block() }.exceptionOrNull() as? ApiException)?.code
 
     private val paymentKeys get() = transport.requests.filter { it.name == PAYMENT }.map { it.headers["idempotency-key"] to it.body }.toSet()
 
@@ -171,7 +249,7 @@ class OrderRepositoryTest {
             ok(json.encodeToString(attempt("att_2", PaymentStatus.PROCESSING)))
         }
         answers["GET /v1/orders/ord_1"] = { ok(paid) }
-        assertEquals(128, orders.pay("coffee", "card", 4000).ticket?.number)
+        assertEquals(128, orders.pay("coffee", "card", now.cart).ticket?.number)
         assertEquals(1, paymentKeys.size)
     }
 
@@ -180,7 +258,7 @@ class OrderRepositoryTest {
         answers[ORDER] = { ok(fresh) }
         answers[PAYMENT] = { throw IOException() }
         answers["GET /v1/orders/ord_1"] = { ok(fresh) }
-        val first = launch { orders.pay("coffee", "card", 4000) }
+        val first = launch { orders.pay("coffee", "card", now.cart) }
         advanceTimeBy(500)
         first.cancel()
         val again = OrderRepository(Contract(client), EventStream(client), box, MemoryShelf()) {}
@@ -196,7 +274,7 @@ class OrderRepositoryTest {
         answers[ORDER] = { ok(fresh) }
         answers[PAYMENT] = { if (asked(PAYMENT) < 4) throw IOException() else error(409, "STORE_CLOSED") }
         answers["GET /v1/orders/ord_1"] = { ok(fresh) }
-        assertEquals("STORE_CLOSED", (runCatching { orders.pay("coffee", "card", 4000) }.exceptionOrNull() as ApiException).code)
+        assertEquals("STORE_CLOSED", (runCatching { orders.pay("coffee", "card", now.cart) }.exceptionOrNull() as ApiException).code)
         assertFalse(now.paying)
     }
 

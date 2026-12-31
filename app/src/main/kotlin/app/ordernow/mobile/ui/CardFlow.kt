@@ -20,6 +20,8 @@ class CardFlow(
     /** 카드 화면을 보고 있다 */
     private val shown: () -> Boolean,
     private val failed: (String) -> Unit,
+    /** 풀린 로그인을 다시 했다 */
+    private val signedIn: () -> Unit,
     private val done: (paymentMethodId: String) -> Unit,
 ) {
     enum class Step { PICK, PHONE, CODE, REGISTER }
@@ -31,12 +33,21 @@ class CardFlow(
         private set
     var cards by mutableStateOf<List<PaymentMethod>>(emptyList())
         private set
+    /** 카드가 아니라 풀린 로그인 때문에 번호를 묻는다 */
+    var again by mutableStateOf(false)
+        private set
     private var challengeId = ""
 
     /** 더미 서버는 문자를 보내지 않으므로 여섯 자리를 화면에 적는다 */
     val practiceCode get() = graph.connector.dummy?.smsCode
 
+    fun signIn() {
+        again = true
+        step = Step.PHONE
+    }
+
     suspend fun load(): List<PaymentMethod> {
+        again = false
         val known = graph.api.listCards()
         cards = known.orEmpty()
         step = if (known == null) Step.PHONE else if (known.isEmpty()) Step.REGISTER else Step.PICK
@@ -54,7 +65,7 @@ class CardFlow(
     fun checkCode(code: String) = act {
         if (code.length < CODE_LENGTH) return@act failed("숫자 여섯 자리를 모두 넣어 주세요.")
         graph.api.finishPhoneLogin(challengeId, code)
-        load()
+        if (again) signedIn() else load()
     }
 
     fun register(context: Context) = act {

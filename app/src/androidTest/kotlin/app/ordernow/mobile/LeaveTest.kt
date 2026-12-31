@@ -112,12 +112,12 @@ class LeaveTest {
         main { m.payByPhone() }
         until { m.screen == Screen.SURE && !m.working }
         main {
-            m.pay()
+            m.pay(saved.visits.getValue("coffee").cart)
             m.back()
             assertEquals(Screen.SURE, m.screen)
             m.openShops()
             assertEquals(Screen.SURE, m.screen)
-            m.pay()
+            m.pay(saved.visits.getValue("coffee").cart)
         }
         until { m.screen == Screen.TICKET }
         assertFalse("coffee" in saved.visits)

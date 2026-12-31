@@ -167,7 +167,7 @@ fun SureScreen(m: AppModel, saved: Saved) {
     Page(
         m.message,
         dock = {
-            Big("네, 낼게요") { m.pay() }
+            Big("네, 낼게요") { m.pay(visit.cart) }
             Big("아니요", Look.PLAIN) { m.go(Screen.PAY) }
         },
     ) {
@@ -212,7 +212,7 @@ fun CardScreen(m: AppModel) {
     val context = LocalContext.current
     LaunchedEffect(flow.waiting) { flow.waiting?.let { flow.follow(it) } }
     Page(m.message) {
-        Back { m.go(Screen.PAY) }
+        Back { m.leaveCards() }
         when (flow.step) {
             Step.PICK -> {
                 Heading("어느 카드로\n낼까요?")
@@ -225,7 +225,7 @@ fun CardScreen(m: AppModel) {
                 Big("다른 카드 등록하기", Look.PLAIN) { flow.register(context) }
             }
             Step.PHONE -> {
-                Heading("휴대폰 번호를\n알려 주세요", below = "카드를 등록하려면 한 번만 확인해요.")
+                Heading("휴대폰 번호를\n알려 주세요", below = if (flow.again) "로그인이 풀렸어요. 한 번 확인하면 주문을 이어서 볼 수 있어요." else "카드를 등록하려면 한 번만 확인해요.")
                 Tell(m)
                 val phone = rememberTextFieldState()
                 Entry(phone, "휴대폰 번호", KeyboardType.Phone, ContentType.PhoneNumberDevice, digits(PHONE_LENGTH), PhoneDashes, focus = true) { flow.sendCode(phone.text.toString()) }

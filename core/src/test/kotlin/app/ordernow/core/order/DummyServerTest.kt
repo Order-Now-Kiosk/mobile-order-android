@@ -9,6 +9,7 @@ import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.HandoffStatus
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.PaymentStatus
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.model.Selection
 import app.ordernow.core.net.ApiClient
 import app.ordernow.core.net.ApiException
@@ -148,7 +149,7 @@ class DummyServerTest {
         orders.add("coffee", listOf(AME))
         orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
         scope.launch { orders.follow() }
-        val paid = orders.pay("coffee", card, visit.cart.totalWon)
+        val paid = orders.pay("coffee", card, visit.cart)
         assertTrue(orders.saved.value.visits.isEmpty())
         until { s -> s.making.any { it.ticket != null } }
         assertEquals(AME.options, orders.saved.value.making.single().lines.single().options)
@@ -166,7 +167,7 @@ class DummyServerTest {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
-        val paying = scope.launch { orders.pay("coffee", card, visit.cart.totalWon) }
+        val paying = scope.launch { orders.pay("coffee", card, visit.cart) }
         until { it.visits["coffee"]?.paying == true }
         delay(200)
         paying.cancel()
@@ -185,11 +186,11 @@ class DummyServerTest {
         val bad = checkNotNull(api.listCards()).first { !it.isDefault }.paymentMethodId
         enter()
         orders.add("coffee", listOf(AME))
-        val problem = runCatching { orders.pay("coffee", bad, visit.cart.totalWon) }.exceptionOrNull() as ApiException
+        val problem = runCatching { orders.pay("coffee", bad, visit.cart) }.exceptionOrNull() as ApiException
         assertEquals("이 카드로는 결제가 안 됐어요. 돈은 나가지 않았어요.", problem.message)
         assertEquals(1, visit.cart.itemCount)
         assertFalse(visit.paying)
-        orders.pay("coffee", good, visit.cart.totalWon)
+        orders.pay("coffee", good, visit.cart)
         assertEquals(1, orders.saved.value.making.size)
     }
 
@@ -201,10 +202,10 @@ class DummyServerTest {
         val bad = checkNotNull(api.listCards()).first { !it.isDefault }.paymentMethodId
         enter()
         orders.add("coffee", listOf(AME))
-        assertTrue(runCatching { orders.pay("coffee", bad, visit.cart.totalWon) }.isFailure)
+        assertTrue(runCatching { orders.pay("coffee", bad, visit.cart) }.isFailure)
         orders.setQuantity("coffee", visit.cart.lines.single(), +1)
         assertNull(visit.unpaid)
-        assertEquals(8000, orders.pay("coffee", good, visit.cart.totalWon).totalWon)
+        assertEquals(8000, orders.pay("coffee", good, visit.cart).totalWon)
     }
 
     @Test
@@ -347,6 +348,28 @@ class DummyServerTest {
     }
 
     @Test
+    fun `AC-09i 단말기가 환불을 거절하면 다시 돌려줄 때까지 듣는다`() = flow {
+        val kiosk = Kiosk()
+        enter()
+        orders.add("coffee", listOf(AME))
+        orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
+        control("PUT", "control", buildJsonObject { put("readyMs", 60_000) })
+        scope.launch { orders.follow() }
+        orders.handTo("coffee", kiosk.link)
+        kiosk.say("claim ${checkNotNull(orders.saved.value.liveHandoff).handoffId}")
+        kiosk.say("pay")
+        until { s -> s.making.any { it.ticket != null } }
+        suspend fun refund(status: RefundStatus) = until { it.orders.single().refund?.status == status }
+        for (result in listOf("REJECTED" to RefundStatus.FAILED, "REFUNDED" to RefundStatus.SUCCEEDED)) {
+            kiosk.say("cancel")
+            refund(RefundStatus.PENDING)
+            kiosk.say("refund ${result.first}")
+            refund(result.second)
+        }
+        assertEquals(1, notices.count { it.title == "주문이 취소됐어요" })
+    }
+
+    @Test
     fun `QR코드 화면을 떠난 사이에 키오스크가 낸 장바구니는 되살리지 않는다`() = flow {
         val kiosk = Kiosk()
         enter()
@@ -380,7 +403,7 @@ class DummyServerTest {
         enter()
         orders.add("coffee", listOf(AME))
         control("PUT", "control", buildJsonObject { put("pickupMs", 60_000) })
-        orders.pay("coffee", card, visit.cart.totalWon)
+        orders.pay("coffee", card, visit.cart)
         delay(1_500)
         open()
         orders.sync()
@@ -417,7 +440,7 @@ class DummyServerTest {
         val card = card()
         enter()
         orders.add("coffee", listOf(AME))
-        orders.pay("coffee", card, visit.cart.totalWon)
+        orders.pay("coffee", card, visit.cart)
         assertTrue(orders.saved.value.visits.isEmpty())
         assertEquals("coffee", orders.catalog("coffee").storeId)
         orders.add("coffee", listOf(AME))
@@ -462,7 +485,7 @@ class DummyServerTest {
         enter()
         orders.add("coffee", listOf(AME))
         control("PUT", "stock/coffee/item:ame", buildJsonObject { put("soldOut", true) })
-        assertEquals("SOLD_OUT", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertEquals("SOLD_OUT", codeOf { orders.pay("coffee", card, visit.cart) })
         assertTrue(visit.cart.lines.single().soldOut)
         assertFalse(visit.paying)
         assertNull(visit.unpaid)
@@ -492,7 +515,7 @@ class DummyServerTest {
         enter()
         orders.add("coffee", listOf(AME))
         control("PUT", "stores/coffee", buildJsonObject { put("open", false) })
-        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart) })
         assertTrue(api.recentOrders().isEmpty())
         // 주문을 만든 바로 뒤에 멈춰도 같다
         control("PUT", "stores/coffee", buildJsonObject { put("open", true) })
@@ -500,7 +523,7 @@ class DummyServerTest {
             put("operationId", "startPayment")
             put("code", "STORE_CLOSED")
         })
-        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart) })
         assertFalse(visit.paying)
         assertNull(api.getOrder(checkNotNull(visit.unpaid).orderId).payment)
         assertEquals(1, visit.cart.itemCount)
@@ -527,7 +550,7 @@ class DummyServerTest {
         assertTrue(visit.session.capabilities.handoffWays.isEmpty())
         orders.add("coffee", listOf(AME))
         orders.setFulfillment("coffee", Fulfillment.TAKEOUT)
-        val paid = orders.pay("coffee", card, visit.cart.totalWon)
+        val paid = orders.pay("coffee", card, visit.cart)
         assertEquals(PaymentStatus.SUCCEEDED, paid.payment?.status)
     }
 
@@ -546,7 +569,7 @@ class DummyServerTest {
         assertFalse(store.open)
         assertEquals("내일 오전 8시에 열어요", store.closedNote(now))
         assertEquals("STORE_CLOSED", codeOf { orders.enter(store) })
-        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart.totalWon) })
+        assertEquals("STORE_CLOSED", codeOf { orders.pay("coffee", card, visit.cart) })
         assertTrue(api.recentOrders().isEmpty())
 
         // 쉬는 날이 아니면 평소대로 연다. 담아 둔 것도 그대로다
@@ -556,6 +579,6 @@ class DummyServerTest {
         })
         enter()
         assertEquals(1, visit.cart.itemCount)
-        assertEquals(PaymentStatus.SUCCEEDED, orders.pay("coffee", card, visit.cart.totalWon).payment?.status)
+        assertEquals(PaymentStatus.SUCCEEDED, orders.pay("coffee", card, visit.cart).payment?.status)
     }
 }

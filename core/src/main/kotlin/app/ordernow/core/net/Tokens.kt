@@ -1,8 +1,11 @@
 package app.ordernow.core.net
 
+import app.ordernow.core.model.Login
 import app.ordernow.core.model.Tokens
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +30,10 @@ class TokenKeeper(
     /** 로그인할 때마다 는다. 앞의 사람으로 듣던 것을 끊어야 한다 */
     val logins = MutableStateFlow(0)
 
+    private val lost = MutableStateFlow(tokens?.login == Login.LOST)
+    /** 회원 로그인이 풀렸다. 번호를 다시 확인할 때까지 회원 때의 주문을 못 본다 */
+    val loginLost: StateFlow<Boolean> = lost.asStateFlow()
+
     /** 지금 쓸 토큰. [rejected] 는 서버가 방금 안 받은 토큰이다 */
     suspend fun access(rejected: String? = null): String = mutex.withLock {
         val current = tokens
@@ -36,7 +43,7 @@ class TokenKeeper(
 
     /** 휴대폰 번호로 회원이 되었다 */
     suspend fun replace(fresh: Tokens) {
-        mutex.withLock { keep(fresh) }
+        mutex.withLock { keep(fresh.copy(login = Login.MEMBER)) }
         logins.update { it + 1 }
     }
 
@@ -46,10 +53,11 @@ class TokenKeeper(
     private suspend fun renew(current: Tokens?): Tokens {
         val refreshToken = current?.refreshToken ?: return startGuest()
         return try {
-            refresh(refreshToken)
+            refresh(refreshToken).copy(login = current.login)
         } catch (e: ApiException) {
             if (e.code != "UNAUTHENTICATED") throw e
-            startGuest()
+            // 비회원은 같은 휴대폰이면 같은 손님이지만 회원은 다른 손님이 된다
+            startGuest().copy(login = if (current.login == Login.GUEST) Login.GUEST else Login.LOST)
         }
     }
 
@@ -57,5 +65,6 @@ class TokenKeeper(
         tokens = t
         savedAt = now()
         vault.save(t)
+        lost.value = t.login == Login.LOST
     }
 }

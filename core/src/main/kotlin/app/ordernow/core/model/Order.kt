@@ -8,6 +8,8 @@ enum class OrderStatus { PAYMENT_PENDING, ACCEPTANCE_PENDING, ACCEPTED, READY, P
 
 enum class PaymentStatus { AWAITING_CARD, AWAITING_CASH, PROCESSING, SUCCEEDED, FAILED, UNKNOWN, CANCELLED }
 
+enum class RefundStatus { PENDING, SUCCEEDED, FAILED }
+
 enum class HandoffStatus { PENDING, CLAIMED, COMPLETED, RELEASED, DECLINED, EXPIRED, CANCELLED }
 
 enum class HandoffWay { NFC, QR }
@@ -95,6 +97,9 @@ data class Payment(
 )
 
 @Serializable
+data class Refund(val refundId: String, val amountWon: Int, val status: RefundStatus)
+
+@Serializable
 data class Ticket(val number: Int, val counter: String? = null)
 
 @Serializable
@@ -108,6 +113,7 @@ data class Order(
     val lines: List<OrderLine>,
     val totalWon: Int,
     val payment: Payment? = null,
+    val refund: Refund? = null,
     val ticket: Ticket? = null,
     val recallCount: Int = 0,
     val createdAt: String? = null,
@@ -116,6 +122,9 @@ data class Order(
 ) {
     val paid get() = status != OrderStatus.PAYMENT_PENDING && paidAt != null
     val done get() = status == OrderStatus.PICKED_UP || status == OrderStatus.CANCELLED
+
+    /** 취소됐는데 낸 돈이 아직 돌아오지 않았다 */
+    val refunding get() = status == OrderStatus.CANCELLED && paid && refund?.status != RefundStatus.SUCCEEDED
 
     /** 받을 곳. 매장이 정하지 않았으면 계산대다 */
     val counter get() = ticket?.counter ?: "카운터"
@@ -167,7 +176,16 @@ data class Receipt(
 )
 
 @Serializable
-data class Tokens(val accessToken: String, val expiresAt: String, val refreshToken: String? = null)
+data class Tokens(
+    val accessToken: String,
+    val expiresAt: String,
+    val refreshToken: String? = null,
+    /** 앱이 적어 둔다 */
+    val login: Login = Login.GUEST,
+)
+
+/** LOST 는 회원이었는데 로그인이 풀려 비회원으로 쓰는 중이다. 회원 때의 주문은 서버가 보여 주지 않는다 */
+enum class Login { GUEST, MEMBER, LOST }
 
 @Serializable
 data class PaymentMethod(val paymentMethodId: String, val cardName: String, val last4: String, val isDefault: Boolean = false)

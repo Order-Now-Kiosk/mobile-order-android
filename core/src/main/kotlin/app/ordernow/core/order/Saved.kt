@@ -7,6 +7,8 @@ import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.Payment
 import app.ordernow.core.model.PaymentStatus
+import app.ordernow.core.model.Refund
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.model.Session
 import app.ordernow.core.model.StoreSummary
 import kotlinx.serialization.Serializable
@@ -69,6 +71,9 @@ data class Saved(
     val waitingStores: Set<String>
         get() = making.map { it.storeId }.toSet() + listOfNotNull(liveHandoff?.storeId) + visits.filterValues { it.paying }.keys
 
+    /** 앱을 보는 동안에는 돌려받을 돈까지 듣는다. 이것 때문에 화면을 끈 뒤에도 돌지는 않는다 */
+    val followedStores: Set<String> get() = waitingStores + orders.filter { it.refunding }.map { it.storeId }
+
     fun withVisit(storeId: String, change: (Visit) -> Visit): Saved {
         val visit = visits[storeId] ?: return this
         return copy(visits = visits + (storeId to change(visit)))
@@ -81,7 +86,7 @@ data class Saved(
         val visit = visits[order.storeId]
         val unpaid = visit?.unpaid?.takeIf { it.orderId == order.orderId }
         val known = orders.find { it.orderId == order.orderId } ?: handoffOrder?.takeIf { it.orderId == order.orderId } ?: unpaid
-        if (order.orderId in closed || known != null && order.revision < known.revision) return this
+        if (order.orderId in closed || known != null && (order.revision < known.revision || order.refund.before(known.refund))) return this
         val mineOnKiosk = handoff?.currentOrderId == order.orderId
         val next = if (mineOnKiosk) copy(handoffOrder = order) else this
         if (!order.paid) {
@@ -124,6 +129,10 @@ private val HandoffStatus.step get() = when (this) {
     HandoffStatus.CLAIMED -> 1
     else -> 2
 }
+
+/** 환불의 결과를 이미 아는데 그 앞의 답이 왔다 */
+private fun Refund?.before(known: Refund?) =
+    known != null && known.status != RefundStatus.PENDING && (this == null || refundId == known.refundId && status == RefundStatus.PENDING)
 
 /** 결제를 보냈는데 아직 결과가 없다 */
 val Payment?.waiting get() = this?.status == PaymentStatus.PROCESSING || this?.status == PaymentStatus.UNKNOWN

@@ -2,6 +2,7 @@ package app.ordernow.core.order
 
 import app.ordernow.core.model.Order
 import app.ordernow.core.model.OrderStatus
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.text.toward
 import app.ordernow.core.text.won
 
@@ -16,6 +17,13 @@ fun noticeOf(before: Order?, after: Order): Notice? = when {
     after.status == OrderStatus.CANCELLED && after.paid && before != null && before.status != OrderStatus.CANCELLED ->
         Notice(after.orderId, "주문이 취소됐어요", "${won(after.totalWon)}을 돌려 드려요.")
     else -> null
+}
+
+/** 취소된 주문의 돈이 어떻게 됐는지 */
+fun refundWords(o: Order) = when (o.refund?.status) {
+    RefundStatus.SUCCEEDED -> "낸 돈 ${won(o.refund.amountWon)}은 돌려 드렸어요."
+    RefundStatus.FAILED -> "${won(o.refund.amountWon)}을 돌려 드려요. 매장 직원에게 말씀해 주세요."
+    RefundStatus.PENDING, null -> "${won(o.totalWon)}을 돌려 드려요."
 }
 
 private fun ready(o: Order) = Notice(o.orderId, "${o.ticket?.number}번 나왔어요", "${toward(o.counter)} 오세요.")

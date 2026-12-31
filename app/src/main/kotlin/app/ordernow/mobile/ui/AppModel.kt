@@ -12,6 +12,7 @@ import app.ordernow.core.menu.Price
 import app.ordernow.core.menu.choose
 import app.ordernow.core.menu.left
 import app.ordernow.core.menu.price
+import app.ordernow.core.model.Cart
 import app.ordernow.core.model.CartLine
 import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
@@ -24,6 +25,7 @@ import app.ordernow.core.model.Options
 import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.Photo
 import app.ordernow.core.model.Receipt
+import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.model.Selection
 import app.ordernow.core.model.StoreSummary
 import app.ordernow.core.net.ApiException
@@ -131,7 +133,7 @@ class AppModel(val graph: Graph) : ViewModel() {
     var paying by mutableStateOf(false)
         private set
     private var chosenCard: String? = null
-    val cardFlow = CardFlow(graph, { block -> act { block() } }, { screen == Screen.CARD }, { said = it }) {
+    val cardFlow = CardFlow(graph, { block -> act { block() } }, { screen == Screen.CARD }, { said = it }, ::signedIn) {
         chosenCard = it
         go(Screen.SURE)
     }
@@ -236,13 +238,17 @@ class AppModel(val graph: Graph) : ViewModel() {
     /** 하던 일이 있으면 그 화면부터 연다. 앱 그림을 눌렀으면([icon]) 위젯을 누른 것과 같이 매장부터 확인한다 */
     fun start(icon: Boolean = false) {
         started = true
+        // 끝난 인계의 화면을 이미 열었거나 손님이 무엇을 하고 있으면 그대로 둔다
+        if (!working && (screen == Screen.SHOP || screen == Screen.SENT)) return open(icon)
+        viewModelScope.launch { quietly { orders.sync() } }
+    }
+
+    private fun open(icon: Boolean = false) {
         val s = saved
         val ready = s.making.find { it.status == OrderStatus.READY }
         val registering = cardFlow.waiting != null
         val unfinished = s.visits[s.store?.storeId]?.takeIf { it.cart.lines.isNotEmpty() && (registering || !icon) }
         when {
-            // 끝난 인계의 화면을 이미 열었다
-            working || screen != Screen.SHOP && screen != Screen.SENT -> Unit
             s.liveHandoff != null -> go(Screen.SENT)
             awaitPayment() -> Unit
             ready != null || s.making.isNotEmpty() -> openTicket((ready ?: s.making.last()).orderId)
@@ -454,12 +460,22 @@ class AppModel(val graph: Graph) : ViewModel() {
         go(Screen.CARD)
     }
 
-    fun pay() {
+    /** 화면에 보인 장바구니 [seen] 그대로일 때만 낸다 */
+    fun pay(seen: Cart) {
         val id = storeId ?: return
         val card = chosenCard ?: return go(Screen.PAY)
-        val seenWon = visit?.cart?.totalWon ?: return
-        act { settle { orders.pay(id, card, seenWon).orderId } }
+        act { settle { orders.pay(id, card, seen).orderId } }
     }
+
+    /** 로그인이 풀려 못 보는 주문이나 결제가 있다. 휴대폰 번호부터 다시 확인한다 */
+    fun signIn() {
+        cardFlow.signIn()
+        go(Screen.CARD)
+    }
+
+    private fun signedIn() = open()
+
+    fun leaveCards() = if (cardFlow.again) go(Screen.SHOP) else go(Screen.PAY)
 
     /** 보낸 결제의 결과를 아직 모르면 그것부터 기다린다. 그동안 새로 내면 두 번 낼 수 있다 */
     private fun awaitPayment(): Boolean {
@@ -484,6 +500,7 @@ class AppModel(val graph: Graph) : ViewModel() {
             declined = e.code == "PAYMENT_DECLINED"
             paying = false
             if (e.code == "STORE_CLOSED") return problem(e)
+            if (orders.loginLost.value && visit?.paying == true) return signIn()
             val to = if (e.code in CART_PROBLEMS) Screen.CART else Screen.PAY
             val store = visit?.store
             // 앱을 껐다 켜서 결제만 확인했으면 메뉴판이 아직 없다
@@ -679,10 +696,10 @@ class AppModel(val graph: Graph) : ViewModel() {
         }
     }
 
-    /** 취소된 주문은 한 번 본 뒤에 지운다 */
+    /** 취소된 주문은 한 번 본 뒤에 지운다. 돌려 드리는 중이면 결과까지 듣고 */
     fun leaveTicket() {
         val order = saved.orders.find { it.orderId == ticketId }
-        if (order?.status == OrderStatus.CANCELLED) orders.forget(order.orderId)
+        if (order?.status == OrderStatus.CANCELLED && order.refund?.status != RefundStatus.PENDING) orders.forget(order.orderId)
         val store = saved.store
         if (store == null) openShops() else work { enter(store) }
     }
@@ -704,7 +721,8 @@ class AppModel(val graph: Graph) : ViewModel() {
             Screen.ITEM -> leaveItem()
             Screen.WHERE -> go(Screen.CART)
             Screen.PAY -> go(Screen.WHERE)
-            Screen.CARD, Screen.HANDOFF -> go(Screen.PAY)
+            Screen.CARD -> leaveCards()
+            Screen.HANDOFF -> go(Screen.PAY)
             Screen.SURE -> if (!paying) go(Screen.PAY)
         }
     }
