@@ -231,10 +231,11 @@ class RuleTest {
     @Test
     fun 로그인이_풀리면_번호를_다시_확인하고_주문을_이어_본다() {
         val order = pay()
-        // 쓴 토큰이 다시 오면 서버가 그 로그인을 끊는다
+        // 새로 받은 토큰까지 쓴 뒤에 처음 것이 또 오면 서버가 그 로그인을 끊는다
         val vault = KeystoreVault(ApplicationProvider.getApplicationContext(), graph.server)
         val used = vault.load()!!.refreshToken
-        repeat(2) { runBlocking { graph.connector.connect().send(Request("POST", "/v1/auth/refresh", client, buildJsonObject { put("refreshToken", used) })) } }
+        val next = send("POST", "/v1/auth/refresh", null) { put("refreshToken", used) }.getValue("refreshToken").jsonPrimitive.content
+        for (token in listOf(next, used)) runBlocking { graph.connector.connect().send(Request("POST", "/v1/auth/refresh", client, buildJsonObject { put("refreshToken", token) })) }
         runBlocking { graph.orders.sync() }
         rule.onNodeWithText("로그인이 풀려서 새 소식을 못 받고 있어요. 번호판을 봐 주세요.").assertExists()
         assertTrue(graph.orders.saved.value.making.any { it.orderId == order.orderId })
