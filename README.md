@@ -2,6 +2,8 @@
 
 손님이 자기 휴대폰에서 메뉴를 고르는 안드로이드 앱입니다. 바탕화면 위젯의 ‘주문하기’에서 시작합니다. 고른 메뉴는 휴대폰을 키오스크에 대서 넘겨 카드로 내거나, 등록한 카드로 휴대폰에서 바로 냅니다. 번호가 나오면 위젯과 알림으로 알려 줍니다.
 
+**내려받기**: [order-now-mobile.apk](https://github.com/Order-Now-Kiosk/mobile-order-android/releases/latest/download/order-now-mobile.apk) (안드로이드 10부터)
+
 돈은 오가지 않습니다. 지금은 [더미 서버](https://github.com/Order-Now-Kiosk/dummy-api)와 모의 카드로 돌고, 매장 세 곳은 지어낸 곳입니다.
 
 ## 만들기
@@ -14,6 +16,8 @@ JDK 21과 안드로이드 SDK 37.2가 있어야 합니다. SDK 자리는 `ANDROI
 ```
 
 배포용 키가 없으면 개발 키로 서명합니다. 자기 키로 서명하려면 저장소 맨 위에 `keystore.properties`를 두고 `storeFile`, `storePassword`, `keyAlias`, `keyPassword`를 적습니다. 이 파일과 키는 git이 무시합니다.
+
+APK는 버전을 올렸을 때 Release에 올라갑니다. `gradle.properties`의 `appVersion`을 올려 main에 넣으면, GitHub Actions가 시험한 뒤 그 버전의 Release를 만듭니다. 버전이 그대로면 올리지 않습니다. 서명 키는 저장소 비밀값 `KEYSTORE`(PKCS12를 base64로)와 `KEYSTORE_PASSWORD`에 있고, 키 이름은 `ordernow`입니다. 키가 바뀌면 이미 깐 앱 위에 새 앱을 깔 수 없습니다.
 
 | 폴더 | 하는 일 |
 |---|---|

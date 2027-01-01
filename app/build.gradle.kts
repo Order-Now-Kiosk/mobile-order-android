@@ -23,8 +23,8 @@ android {
         applicationId = "app.ordernow.mobile"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionName = providers.gradleProperty("appVersion").get()
+        versionCode = versionName!!.split(".").fold(0) { code, n -> code * 100 + n.toInt() }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val appDomain = providers.gradleProperty("appDomain").get()
