@@ -92,6 +92,10 @@ class AppModel(val graph: Graph) : ViewModel() {
         private set
     private var said by mutableStateOf<String?>(null)
 
+    /** 처음 열었을 때 허용받을 것. 남아 있으면 어느 화면보다 먼저 보인다 */
+    var permits by mutableStateOf(graph.permitsToAsk())
+        private set
+
     /** 하고 있는 일의 수. 그동안 다른 단추를 받지 않는다 */
     private var jobs by mutableIntStateOf(0)
     private var slow by mutableStateOf(false)
@@ -146,6 +150,8 @@ class AppModel(val graph: Graph) : ViewModel() {
         private set
     var receipt by mutableStateOf<Receipt?>(null)
         private set
+    /** 손님이 ‘수령했어요’를 누른 주문 */
+    private var taken: String? = null
 
     /** 키오스크에서 방금 결제했다. 카드를 두고 가지 않게 잠깐 알린다 */
     var cardOut by mutableStateOf(false)
@@ -180,7 +186,13 @@ class AppModel(val graph: Graph) : ViewModel() {
                 val fresh = now.filter { it.status == OrderStatus.READY }.map { it.orderId }.toSet()
                 if (screen == Screen.TICKET) {
                     // 보고 있던 주문을 받아 갔거나, 다른 주문이 먼저 나왔다
-                    if (now.none { it.orderId == ticketId }) leaveTicket() else (fresh - ready).firstOrNull { it != ticketId }?.let(::openTicket)
+                    val called = fresh - ready
+                    if (now.none { it.orderId == ticketId }) leaveTicket(if (ticketId == taken) "맛있게 드세요." else null)
+                    else {
+                        // ‘수령했어요’가 새로 생긴다. 다른 것을 누르려던 손가락은 받지 않는다
+                        if (ticketId in called) guard.screenChanged(large = saved.textSize > 0, careful = true)
+                        called.firstOrNull { it != ticketId }?.let(::openTicket)
+                    }
                 }
                 ready = fresh
             }
@@ -245,6 +257,8 @@ class AppModel(val graph: Graph) : ViewModel() {
             e.code == "PAYMENT_IN_PROGRESS" && awaitPayment() -> Unit
             // 끝난 인계의 매장을 못 열었다. 보일 것이 없는 화면에 남지 않는다
             screen == Screen.SENT && saved.handoff == null -> openShops(e.message)
+            // 받아 간 주문의 번호표도 그렇다
+            screen == Screen.TICKET && saved.orders.none { it.orderId == ticketId } -> openShops(e.message)
             else -> said = e.message
         }
     }
@@ -257,6 +271,13 @@ class AppModel(val graph: Graph) : ViewModel() {
     }
 
     /* ── 시작 ── */
+
+    /** 허용하지 않았어도 다시 묻지 않고 하려던 것을 한다 */
+    fun permitsAnswered() {
+        graph.settings.permitsAsked = true
+        graph.registerPush()
+        permits = emptyList()
+    }
 
     /** 하던 일이 있으면 그 화면부터 연다. 앱 그림을 눌렀으면([icon]) 위젯을 누른 것과 같이 매장부터 확인한다 */
     fun start(icon: Boolean = false) {
@@ -740,12 +761,21 @@ class AppModel(val graph: Graph) : ViewModel() {
         }
     }
 
+    /** ‘수령했어요’. 끝난 주문이 지워지면 번호표를 떠난다 */
+    fun pickUp() {
+        val id = ticketId ?: return
+        act {
+            taken = id
+            orders.pickUp(id)
+        }
+    }
+
     /** 취소된 주문은 한 번 본 뒤에 지운다. 돌려 드리는 중이면 결과까지 듣고 */
-    fun leaveTicket() {
+    fun leaveTicket(say: String? = null) {
         val order = saved.orders.find { it.orderId == ticketId }
         if (order?.status == OrderStatus.CANCELLED && order.refund?.status != RefundStatus.PENDING) orders.forget(order.orderId)
         val store = saved.store
-        if (store == null) openShops() else work { enter(store) }
+        if (store == null) openShops(say) else work { enter(store, say = say) }
     }
 
     fun setTextSize(size: Int) = orders.update { it.copy(textSize = size, textSizeChosen = true) }

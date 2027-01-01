@@ -82,7 +82,7 @@ class NoticesTest {
     @Test
     fun `나왔을 때 한 번만 알린다`() {
         val ready = order(status = OrderStatus.READY)
-        assertEquals(Notice("ord_1", "128번 나왔어요", "카운터로 오세요."), noticeOf(order(), ready))
+        assertEquals(Notice("ord_1", "128번 나왔어요", "카운터로 오세요.", repeat = true), noticeOf(order(), ready))
         assertEquals("2번 창구로 오세요.", noticeOf(order(), order(status = OrderStatus.READY, counter = "2번 창구"))?.body)
         assertNull(noticeOf(ready, ready))
         assertNull(noticeOf(null, order()))
@@ -92,6 +92,7 @@ class NoticesTest {
     fun `다시 부르면 또 알린다`() {
         val again = noticeOf(order(status = OrderStatus.READY), order(status = OrderStatus.READY, recallCount = 1))
         assertEquals("카운터에서 기다리고 있어요.", again?.body)
+        assertEquals(true, again?.repeat)
     }
 
     @Test
@@ -105,7 +106,7 @@ class NoticesTest {
 
     @Test
     fun `취소되면 돌려받을 돈을 알린다`() {
-        assertEquals("4,000원을 돌려 드려요.", noticeOf(order(), order(status = OrderStatus.CANCELLED))?.body)
+        assertEquals("4,000원을 돌려 드려요." to false, noticeOf(order(), order(status = OrderStatus.CANCELLED))?.run { body to repeat })
         assertNull(noticeOf(order(status = OrderStatus.PAYMENT_PENDING, payment = PaymentStatus.FAILED), order(status = OrderStatus.CANCELLED, payment = PaymentStatus.CANCELLED)))
     }
 }

@@ -6,8 +6,8 @@ import app.ordernow.core.model.RefundStatus
 import app.ordernow.core.text.toward
 import app.ordernow.core.text.won
 
-/** 휴대폰을 울리는 알림. 문구는 계약 events.json 의 push.messages 와 같다 */
-data class Notice(val orderId: String, val title: String, val body: String)
+/** 휴대폰을 울리는 알림. 문구는 계약 events.json 의 push.messages 와 같다. [repeat] 이면 손님이 볼 때까지 되풀이해 울린다 */
+data class Notice(val orderId: String, val title: String, val body: String, val repeat: Boolean = false)
 
 /** 주문이 [before] 에서 [after] 로 바뀌었을 때 낼 알림. 같은 소식이 두 번 와도 한 번만 낸다 */
 fun noticeOf(before: Order?, after: Order): Notice? = when {
@@ -26,4 +26,4 @@ fun refundWords(o: Order) = when (o.refund?.status) {
     RefundStatus.PENDING, null -> "${won(o.totalWon)}을 돌려 드려요."
 }
 
-private fun ready(o: Order) = Notice(o.orderId, "${o.ticket?.number}번 나왔어요", "${toward(o.counter)} 오세요.")
+private fun ready(o: Order) = Notice(o.orderId, "${o.ticket?.number}번 나왔어요", "${toward(o.counter)} 오세요.", repeat = true)

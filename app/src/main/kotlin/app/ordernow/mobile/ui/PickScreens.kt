@@ -1,9 +1,5 @@
 package app.ordernow.mobile.ui
 
-import android.Manifest.permission.ACCESS_COARSE_LOCATION
-import android.Manifest.permission.ACCESS_FINE_LOCATION
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.ordernow.core.menu.describe
 import app.ordernow.core.menu.heat
 import app.ordernow.core.menu.left
@@ -84,11 +81,19 @@ import java.time.ZonedDateTime
 @Composable
 fun ShopScreen(m: AppModel) {
     val shops = m.shops
-    val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { m.findShops() }
-    LaunchedEffect(shops == null, m.working) {
-        if (shops != null || m.working) return@LaunchedEffect
-        if (m.graph.locator.allowed) m.findShops() else ask.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
+    LaunchedEffect(shops == null, m.working) { if (shops == null && !m.working) m.findShops() }
+    // 설정에서 위치를 켜고 돌아오면 다시 찾는다
+    var placed by remember { mutableStateOf(m.graph.locator.allowed) }
+    fun look() {
+        val now = m.graph.locator.allowed
+        if (now && !placed) m.openShops()
+        placed = now
     }
+    LifecycleResumeEffect(Unit) {
+        look()
+        onPauseOrDispose {}
+    }
+    val turnOn = rememberTurnOn(Permit.PLACE, ::look)
     Page(m.message) {
         when {
             shops == null -> Heading("가까운 매장을\n찾고 있어요")
@@ -109,7 +114,8 @@ fun ShopScreen(m: AppModel) {
             else -> {
                 Heading("어느 매장에서\n주문할까요?")
                 Tell(m)
-                if (shops.byName) NameSearch(m)
+                if (!placed) Big("내 위치로 찾기", onClick = turnOn)
+                if (shops.byName) NameSearch(m, if (placed) Look.MAIN else Look.PLAIN)
                 Stores(m, shops.others)
             }
         }
@@ -132,11 +138,11 @@ private fun Stores(m: AppModel, stores: List<StoreSummary>) = Rows {
 
 /** 위치를 모를 때 */
 @Composable
-private fun NameSearch(m: AppModel) {
+private fun NameSearch(m: AppModel, look: Look) {
     val name = rememberTextFieldState()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Entry(name, "매장 이름") { m.searchShops(name.text.toString()) }
-        Big("찾기") { m.searchShops(name.text.toString()) }
+        Big("찾기", look) { m.searchShops(name.text.toString()) }
     }
 }
 

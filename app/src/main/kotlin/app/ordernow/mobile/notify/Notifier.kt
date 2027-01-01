@@ -16,18 +16,25 @@ import app.ordernow.core.text.toward
 import app.ordernow.mobile.MainActivity
 import app.ordernow.mobile.R
 
-private const val READY = "order_ready"
+private const val CALL = "order_call"
+private const val NEWS = "order_news"
 private const val WAITING = "order_waiting"
-private const val READY_ID = 1
+private const val ORDER_ID = 1
+
+/** 진동을 채널에 맡기던 때의 것. 한 번 만든 채널의 진동은 앱이 바꿀 수 없어 지운다 */
+private const val OLD = "order_ready"
 private val BUZZ = longArrayOf(0, 300, 150, 300)
 
 /** 휴대폰 알림. 채널 이름과 진동은 계약 events.json 과 같다 */
-class Notifier(private val context: Context) {
+class Notifier(private val context: Context, private val ringer: Ringer) {
     private val manager = NotificationManagerCompat.from(context)
 
     init {
+        manager.deleteNotificationChannel(OLD)
+        // 나온 주문은 [ringer] 가 직접 울린다
+        manager.createNotificationChannel(NotificationChannel(CALL, "주문이 나왔을 때", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(false) })
         manager.createNotificationChannel(
-            NotificationChannel(READY, "주문이 나왔을 때", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(NEWS, "주문 소식", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
                 vibrationPattern = BUZZ
             },
@@ -36,21 +43,28 @@ class Notifier(private val context: Context) {
     }
 
     /** 손님이 나왔다는 알림을 받을 수 있는지 */
-    val allowed get() = manager.areNotificationsEnabled() && manager.getNotificationChannel(READY)?.importance != NotificationManager.IMPORTANCE_NONE
+    val allowed get() = manager.areNotificationsEnabled() && manager.getNotificationChannel(CALL)?.importance != NotificationManager.IMPORTANCE_NONE
 
-    /** 같은 주문의 앞 알림을 덮고 다시 울린다 */
+    /** 같은 주문의 앞 알림을 덮고 다시 울린다. 알림을 꺼 두었으면 멈추려고 누를 것이 없으므로 울리지도 않는다 */
     @SuppressLint("MissingPermission")
     fun show(notice: Notice) {
         if (!allowed) return
         manager.notify(
-            notice.orderId, READY_ID,
-            base(READY, notice.title, notice.body, notice.orderId).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_STATUS).setVibrate(BUZZ).build(),
+            notice.orderId, ORDER_ID,
+            base(if (notice.repeat) CALL else NEWS, notice.title, notice.body, notice.orderId).setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setDeleteIntent(swept(notice.orderId)).build(),
         )
+        if (notice.repeat) ringer.start(notice.orderId)
     }
 
-    /** 받아 간 주문의 알림을 내린다 */
-    fun clear(orderId: String) = manager.cancel(orderId, READY_ID)
+    private fun swept(orderId: String) =
+        PendingIntent.getBroadcast(context, orderId.hashCode(), SweptReceiver.of(context, orderId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** 받아 갔거나 직원이 되돌린 주문의 알림을 내린다 */
+    fun clear(orderId: String) {
+        ringer.stop(orderId)
+        manager.cancel(orderId, ORDER_ID)
+    }
 
     /** 기다리는 동안 알림줄에 조용히 있는 것 */
     fun waiting(saved: Saved): Notification {

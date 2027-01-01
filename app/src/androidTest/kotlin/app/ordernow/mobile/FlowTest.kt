@@ -17,6 +17,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +31,7 @@ fun allowAll(): GrantPermissionRule = GrantPermissionRule.grant(
 )
 
 private const val WAIT_MS = 20_000L
-private const val STORE = "모은커피 시청점"
+private const val STORE = "모은커피"
 
 /** 진짜 앱을 손님처럼 눌러 처음부터 끝까지 간다 */
 @RunWith(AndroidJUnit4::class)
@@ -72,17 +73,23 @@ class FlowTest {
 
         press("바탕화면 보기")
         val notices = app.getSystemService(NotificationManager::class.java)
-        fun mine() = notices.activeNotifications.map { it.notification }.find { it.channelId == "order_ready" && it.extras.getCharSequence("android.title").toString() == "${number}번 나왔어요" }
+        fun mine() = notices.activeNotifications.map { it.notification }.find { it.channelId == "order_call" && it.extras.getCharSequence("android.title").toString() == "${number}번 나왔어요" }
         val until = System.currentTimeMillis() + 90_000
         while (mine() == null) {
             assertTrue("알림이 오지 않았다", System.currentTimeMillis() < until)
             Thread.sleep(500)
         }
 
+        // 손님이 볼 때까지 계속 울린다
+        Thread.sleep(5_000)
+        assertTrue("한 번 울리고 말았다", app.graph.ringer.on)
         mine()!!.contentIntent.send()
         see("준비됐어요")
+        assertFalse("앱을 열어도 계속 울린다", app.graph.ringer.on)
         press("영수증")
         see("사업자번호")
+        press("수령했어요")
+        see("맛있게 드세요.")
     }
 
     @Test

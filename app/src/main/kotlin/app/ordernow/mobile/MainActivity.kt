@@ -40,6 +40,12 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_MAIN) open(intent)
     }
 
+    /** 앱을 보고 있을 때 나왔으면 아무 데나 만지는 것으로 진동이 멈춘다 */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        graph.ringer.stop()
+    }
+
     private fun open(intent: Intent) {
         val address = intent.data
         when (intent.action) {

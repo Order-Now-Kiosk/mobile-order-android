@@ -1,5 +1,7 @@
 package app.ordernow.mobile
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,7 +35,14 @@ import app.ordernow.core.order.popular
 import app.ordernow.mobile.ui.App
 import app.ordernow.mobile.ui.AppModel
 import app.ordernow.mobile.ui.CardFlow
+import app.ordernow.mobile.ui.LocalTextScale
+import app.ordernow.mobile.ui.Middle
+import app.ordernow.mobile.ui.Page
+import app.ordernow.mobile.ui.Permit
+import app.ordernow.mobile.ui.PermitScreen
 import app.ordernow.mobile.ui.Screen
+import app.ordernow.mobile.ui.TEXT_SCALES
+import app.ordernow.mobile.ui.TouchGuide
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,6 +69,9 @@ class FitTest {
     private var look by mutableStateOf(LOOKS.first())
     private val problems = linkedSetOf<String>()
 
+    /** 에뮬레이터에서 저절로 나오지 않는 화면. 있으면 앱 대신 그린다 */
+    private var alone by mutableStateOf<(@Composable () -> Unit)?>(null)
+
     /** 남겨 두면 뒤에 하는 시험의 인계 소식을 먼저 가져간다 */
     @After
     fun close() = rule.runOnUiThread { owner.clear() }
@@ -68,8 +80,17 @@ class FitTest {
     fun 모든_화면의_글이_들어간다() {
         m = rule.runOnUiThread { AppModel(graph).also { owner.put("m", it) } }
         rule.setContent {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(look.width.dp, 800.dp)) then DeviceConfigurationOverride.FontScale(look.fontScale)) { App(m) }
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(look.width.dp, 800.dp)) then DeviceConfigurationOverride.FontScale(look.fontScale)) {
+                alone?.let { CompositionLocalProvider(LocalTextScale provides TEXT_SCALES[look.textSize], content = it) } ?: App(m)
+            }
         }
+        alone = { PermitScreen(Permit.entries) {} }
+        check("처음 허용")
+        alone = { PermitScreen(listOf(Permit.PLACE)) {} }
+        check("위치만 허용")
+        alone = { Page { Middle { TouchGuide(null) } } }
+        check("휴대폰을 대세요")
+        alone = null
         until { m.shops != null && !m.working }
         check("매장")
         rule.runOnUiThread { m.searchShops("없는 이름") }

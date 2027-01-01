@@ -1,18 +1,15 @@
 package app.ordernow.mobile.ui
 
-import android.Manifest.permission.POST_NOTIFICATIONS
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,11 +81,7 @@ fun HandoffScreen(m: AppModel) {
                     Words("휴대폰의 NFC를\n켜 주세요", Title, align = TextAlign.Center)
                     Words("켜고 돌아오면 이어서 할 수 있어요.", Small, color = SubInk, align = TextAlign.Center)
                 }
-                tapping -> {
-                    PhoneMark()
-                    Words("키오스크에\n휴대폰을 대세요", Title, align = TextAlign.Center)
-                    if (m.message == null) Words("불이 켜진 곳에 대면 메뉴만 넘어가요. 아직 돈은 나가지 않아요.", Small, color = SubInk, align = TextAlign.Center) else Tell(m)
-                }
+                tapping -> TouchGuide(m.message)
                 touch.codeLost -> Words("인터넷이 끊겼어요. 다시 이어지면 QR코드가 나와요", Title, align = TextAlign.Center)
                 else -> {
                     if (touch.code != null) QrCode(touch.code) else Box(Modifier.width(259.dp).aspectRatio(1f))
@@ -108,6 +100,14 @@ fun HandoffScreen(m: AppModel) {
             if (touch.code != null && m.graph.connector.dummy?.separate == true) ClaimedButton { m.claimed() }
         }
     }
+}
+
+/** 휴대폰을 어디에 대는지 */
+@Composable
+fun ColumnScope.TouchGuide(message: String?) {
+    TouchShow()
+    Words("키오스크에\n휴대폰을 대세요", Title, align = TextAlign.Center)
+    if (message == null) Words("불이 켜진 곳에 대면 메뉴만 넘어가요. 아직 돈은 나가지 않아요.", Small, color = SubInk, align = TextAlign.Center) else Say(message)
 }
 
 /** 이 화면을 보는 동안만 키오스크에 댄 것을 읽는다 */
@@ -217,8 +217,8 @@ fun TicketScreen(m: AppModel, saved: Saved) {
     val cancelled = order.status == OrderStatus.CANCELLED
     val ready = order.status == OrderStatus.READY
     val number = order.ticket?.number
-    val notices = noticesAllowed(m, ask = order.status == OrderStatus.ACCEPTED || order.status == OrderStatus.ACCEPTANCE_PENDING)
-    Page(m.message) {
+    val notices = noticesAllowed(m)
+    Page(m.message, dock = if (ready) ({ Big("수령했어요") { m.pickUp() } }) else null) {
         Heading(
             when {
                 cancelled -> "주문이 취소됐어요"
@@ -243,7 +243,7 @@ fun TicketScreen(m: AppModel, saved: Saved) {
             }
             else -> NumberCard(number, if (ready) "${toward(order.counter)} 오세요" else null, ready)
         }
-        if (!notices && !cancelled && !ready) Say("알림이 꺼져 있어요. 번호판을 봐 주세요.")
+        if (!notices && !cancelled && !ready) NoticesOff(m)
         Summary(m.menus[order.storeId], order.fulfillment, order.lines, if (order.refunding) "낸 돈" else if (cancelled) "돌려 드린 돈" else "결제했어요", order.totalWon)
         if (order.status == OrderStatus.ACCEPTED) {
             Words(
@@ -261,26 +261,21 @@ fun TicketScreen(m: AppModel, saved: Saved) {
     }
 }
 
-/** ‘나왔어요’를 알릴 수 있는지. 처음에는 번호를 받은 이 화면에서 묻는다 */
+/** ‘나왔어요’를 알릴 수 있는지. 꺼져 있으면 켜는 단추를 보인다 */
 @Composable
-private fun noticesAllowed(m: AppModel, ask: Boolean): Boolean {
+private fun noticesAllowed(m: AppModel): Boolean {
     var allowed by remember { mutableStateOf(m.graph.notifier.allowed) }
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(RequestPermission()) {
-        allowed = m.graph.notifier.allowed
-        m.graph.registerPush()
-    }
-    LaunchedEffect(ask) {
-        if (ask && !allowed && !asked && Build.VERSION.SDK_INT >= 33) {
-            asked = true
-            launcher.launch(POST_NOTIFICATIONS)
-        }
-    }
     LifecycleResumeEffect(Unit) {
         allowed = m.graph.notifier.allowed
         onPauseOrDispose {}
     }
     return allowed
+}
+
+@Composable
+private fun NoticesOff(m: AppModel) {
+    Say("알림이 꺼져 있어요. 번호판을 봐 주세요.")
+    Big("알림 켜기", Look.PLAIN, onClick = rememberTurnOn(Permit.NOTICE, m.graph::registerPush))
 }
 
 @Composable

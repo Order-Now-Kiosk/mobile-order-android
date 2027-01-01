@@ -536,6 +536,16 @@ class OrderRepository(
 
     suspend fun refresh(orderId: String): Order = api.getOrder(orderId).also { put(it) }
 
+    /** ‘수령했어요’. 그 사이에 직원이 되돌렸거나 취소했으면 끝내지 않고 지금 주문을 읽어 보인다 */
+    suspend fun pickUp(orderId: String) {
+        try {
+            put(api.pickUpOrder(orderId))
+        } catch (e: ApiException) {
+            if (e.code != "ORDER_STATE" && e.code != "NOT_FOUND") throw e
+            refreshOrForget(orderId)
+        }
+    }
+
     suspend fun receipt(orderId: String) = api.getReceipt(orderId)
 
     private suspend fun refreshOrForget(orderId: String) {

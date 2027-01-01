@@ -143,6 +143,9 @@ class Contract(private val client: ApiClient) {
 
     suspend fun cancelUnpaidOrder(orderId: String): Order = post("/v1/orders/$orderId/cancel") { put("reason", "CART_CHANGED") }
 
+    /** 손님이 음식을 받았다 */
+    suspend fun pickUpOrder(orderId: String): Order = post("/v1/orders/$orderId/pickup") {}
+
     suspend fun getOrder(orderId: String): Order = get("/v1/orders/$orderId")
 
     suspend fun getReceipt(orderId: String): Receipt = get("/v1/orders/$orderId/receipt")

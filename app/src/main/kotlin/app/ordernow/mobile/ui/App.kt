@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun App(m: AppModel) {
     val saved by m.orders.saved.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalTextScale provides TEXT_SCALES[saved.textSize], LocalTapGuard provides m.guard) {
+        if (m.permits.isNotEmpty()) return@CompositionLocalProvider PermitScreen(m.permits, m::permitsAnswered)
         BackHandler(m.canGoBack) { m.back() }
         // 화면마다 맨 위에서 시작한다
         key(m.screen) {

@@ -16,6 +16,7 @@ import app.ordernow.core.model.Catalog
 import app.ordernow.core.model.Fulfillment
 import app.ordernow.core.model.LineDiff
 import app.ordernow.core.model.Order
+import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.model.Selection
 import app.ordernow.core.net.Request
 import app.ordernow.core.net.newId
@@ -208,6 +209,24 @@ class RuleTest {
         assertEquals(before, runBlocking { graph.api.recentOrders().size })
         assertNull(graph.orders.saved.value.visits.getValue("coffee").unpaid)
         assertEquals(1, cart.itemCount)
+    }
+
+    @Test
+    fun AC_10g_나온_뒤에만_수령했어요를_누를_수_있고_누르면_주문이_끝난다() {
+        val order = pay()
+        rule.onNodeWithText("만들고 있어요").assertExists()
+        assertEquals(0, rule.onAllNodesWithText("수령했어요").fetchSemanticsNodes().size)
+        send("POST", "/__dummy/orders/${order.orderId}/advance", null) {}
+        until { rule.onAllNodesWithText("수령했어요").fetchSemanticsNodes().isNotEmpty() }
+        // 알림은 앱을 보고 있어도 온다. 번호표를 만지면 멈춘다
+        assertTrue(graph.ringer.on)
+        Thread.sleep(900)
+        rule.onNodeWithText("수령했어요").assertIsDisplayed().performClick()
+        until { m.screen == Screen.HOME && !m.working }
+        rule.onNodeWithText("맛있게 드세요.").assertIsDisplayed()
+        assertTrue(graph.orders.saved.value.orders.none { it.orderId == order.orderId })
+        assertEquals(OrderStatus.PICKED_UP, runBlocking { graph.api.getOrder(order.orderId) }.status)
+        until { !graph.ringer.on }
     }
 
     @Test

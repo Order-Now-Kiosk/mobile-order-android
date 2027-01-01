@@ -12,13 +12,16 @@ import app.ordernow.core.dummy.Connector
 import app.ordernow.core.dummy.WebViewPage
 import app.ordernow.core.net.ApiClient
 import app.ordernow.core.net.ApiException
+import app.ordernow.core.model.OrderStatus
 import app.ordernow.core.net.Contract
 import app.ordernow.core.net.EventStream
+import app.ordernow.core.order.Notice
 import app.ordernow.core.order.OrderRepository
 import app.ordernow.core.order.WidgetFace
 import app.ordernow.core.order.widgetFace
 import app.ordernow.mobile.dummy.PracticeDesk
 import app.ordernow.mobile.notify.Notifier
+import app.ordernow.mobile.notify.Ringer
 import app.ordernow.mobile.notify.WaitService
 import app.ordernow.mobile.notify.pushSource
 import app.ordernow.mobile.pay.BrowserDesk
@@ -27,6 +30,7 @@ import app.ordernow.mobile.store.FileBox
 import app.ordernow.mobile.store.FileShelf
 import app.ordernow.mobile.store.KeystoreVault
 import app.ordernow.mobile.store.Settings
+import app.ordernow.mobile.ui.Permit
 import app.ordernow.mobile.ui.TEXT_SCALES
 import app.ordernow.widget.OrderWidget
 import app.ordernow.widget.WidgetHost
@@ -72,7 +76,8 @@ class Graph(private val app: Application) : DefaultLifecycleObserver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = Settings(app)
     val locator = Locator(app)
-    val notifier = Notifier(app)
+    val ringer = Ringer(app, scope, ::calling)
+    val notifier = Notifier(app, ringer)
 
     /** NFC 가 없는 휴대폰이면 null */
     val nfc: NfcAdapter? = NfcAdapter.getDefaultAdapter(app)
@@ -89,7 +94,7 @@ class Graph(private val app: Application) : DefaultLifecycleObserver {
 
     /** 결제사의 카드 등록 화면. 더미 서버에는 결제사가 없어 연습 화면을 연다 */
     val cardDesk get() = if (connector.dummy == null) BrowserDesk else PracticeDesk
-    val orders = OrderRepository(api, EventStream(client), FileBox(File(folder, "saved.json")), FileShelf(folder), onNotice = notifier::show)
+    val orders = OrderRepository(api, EventStream(client), FileBox(File(folder, "saved.json")), FileShelf(folder), onNotice = ::tell)
 
     /** 소식을 들어야 하는 까닭. 앱이 앞에 있거나 [WaitService] 가 돌고 있다 */
     val listeners = MutableStateFlow(emptySet<Any>())
@@ -103,8 +108,9 @@ class Graph(private val app: Application) : DefaultLifecycleObserver {
                 .distinctUntilChanged().collect { if (it && push == null) WaitService.start(app) }
         }
         scope.launch {
+            // 취소된 주문의 알림은 그대로 둔다
             var before = emptySet<String>()
-            orders.saved.map { s -> s.orders.map { it.orderId }.toSet() }.distinctUntilChanged().collect { now ->
+            orders.saved.map { s -> s.orders.filter { it.status == OrderStatus.READY || it.status == OrderStatus.CANCELLED }.map { it.orderId }.toSet() }.distinctUntilChanged().collect { now ->
                 (before - now).forEach(notifier::clear)
                 before = now
             }
@@ -115,12 +121,23 @@ class Graph(private val app: Application) : DefaultLifecycleObserver {
 
     override fun onStart(owner: LifecycleOwner) {
         listeners.value += this
+        ringer.stop()
     }
 
     override fun onStop(owner: LifecycleOwner) {
         listeners.value -= this
         scope.launch { OrderWidget.redraw(app) }
     }
+
+    private fun calling(orderId: String) = orders.saved.value.orders.any { it.orderId == orderId && it.status == OrderStatus.READY }
+
+    private fun tell(notice: Notice) {
+        notifier.show(notice)
+        // 푸시를 받고 잠깐만 깨어 있는 앱은 곧 멈춘다. 계속 울리게 서비스로 붙잡아 둔다
+        if (push != null && ringer.on) WaitService.start(app)
+    }
+
+    fun permitsToAsk() = if (settings.permitsAsked) emptyList() else Permit.entries.filter { it.missing(app) }
 
     fun registerPush() {
         if (push == null) return

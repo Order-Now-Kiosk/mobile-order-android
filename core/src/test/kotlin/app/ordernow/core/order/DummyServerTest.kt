@@ -163,6 +163,29 @@ class DummyServerTest {
     }
 
     @Test
+    fun `AC-10g 나온 음식을 받았다고 누르면 주문이 끝난다`() = flow {
+        control("PUT", "control", buildJsonObject { put("autopilot", false) })
+        val card = card()
+        enter()
+        orders.add("coffee", listOf(AME))
+        val id = orders.pay("coffee", card, visit.cart).orderId
+        fun at() = orders.saved.value.orders.singleOrNull()?.status
+        control("POST", "orders/$id/advance")
+        // 아직 만드는 중이면 끝나지 않고 지금 주문을 읽어 온다
+        orders.pickUp(id)
+        assertEquals(OrderStatus.ACCEPTED, at())
+        control("POST", "orders/$id/advance")
+        orders.refresh(id)
+        assertEquals(OrderStatus.READY, at())
+        orders.pickUp(id)
+        assertNull(at())
+        assertEquals(OrderStatus.PICKED_UP, api.getOrder(id).status)
+        // 직원이 먼저 건넸다고 눌렀어도 안 된다고 하지 않는다
+        orders.pickUp(id)
+        assertEquals(emptyList<Notice>(), notices.filterNot { it.repeat })
+    }
+
+    @Test
     fun `결제 도중에 앱이 꺼져도 다시 켜면 결과를 안다`() = flow {
         val card = card()
         enter()
