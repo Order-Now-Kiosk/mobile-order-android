@@ -19,6 +19,7 @@ import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.ordernow.core.model.Fulfillment
@@ -34,6 +35,7 @@ import app.ordernow.mobile.ui.AppModel
 import app.ordernow.mobile.ui.CardFlow
 import app.ordernow.mobile.ui.Screen
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -53,13 +55,18 @@ class FitTest {
     val rule = createComposeRule()
 
     private val graph = ApplicationProvider.getApplicationContext<OrderNowApp>().graph
+    private val owner = ViewModelStore()
     private lateinit var m: AppModel
     private var look by mutableStateOf(LOOKS.first())
     private val problems = linkedSetOf<String>()
 
+    /** 남겨 두면 뒤에 하는 시험의 인계 소식을 먼저 가져간다 */
+    @After
+    fun close() = rule.runOnUiThread { owner.clear() }
+
     @Test
     fun 모든_화면의_글이_들어간다() {
-        m = rule.runOnUiThread { AppModel(graph) }
+        m = rule.runOnUiThread { AppModel(graph).also { owner.put("m", it) } }
         rule.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(look.width.dp, 800.dp)) then DeviceConfigurationOverride.FontScale(look.fontScale)) { App(m) }
         }
